@@ -36,10 +36,9 @@
     grid-template-rows: 90px 1fr;
 }
 
-/* The 90px above is a fixed track sized for a single row of filters, and the table starts at
-   90px whatever the filters actually need - Layanan Gaji puts Cari on a line of its own, which
-   overruns it. Scoped rather than changed in place: that rule is shared with six screens. */
-.pengajuan.pengajuan-layanan {
+/* Let both filter rows wrap without overlapping the table. */
+.pengajuan.pengajuan-layanan,
+.pengajuan.pengajuan-daftar {
     grid-template-rows: auto 1fr;
 }
 
@@ -346,140 +345,6 @@
     text-align: right;
     font-variant-numeric: tabular-nums;
     font-weight: 600;
-}
-
-/* Monitoring DRPP filter row. Scoped to this screen - .filter-monitoring and
-   .filter-select2 are shared with three other screens. auto-fit lands on 3 columns at
-   1440px (240px sidebar) and 4 on a wider display, without a hard line break. */
-/* .pengajuan-filter carries 35px side padding outside its width. Corrected here only -
-   that rule is shared with six other screens. */
-.filter-drpp {
-    box-sizing: border-box;
-}
-
-/* Fixed track width rather than 1fr: the content column is stretched wider than the
-   viewport by the DRPP table, and stretching tracks to fill it would push the filters
-   off a 1440px screen. Three fit at 1440, four from ~1700 up. */
-.filter-drpp-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(300px, 340px));
-    align-items: center;
-    column-gap: 24px;
-    row-gap: 14px;
-    margin-top: 6px;
-    padding-left: 30px;
-}
-
-.filter-drpp-item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-/* The shared margins are sized for the old inline run and overflow a grid track here;
-   min-width holds the selects on a common left edge down each column */
-.filter-drpp-item .filter-label2 {
-    margin-left: 0;
-    min-width: 110px;
-}
-
-.filter-drpp-item .filter-select {
-    flex: 1;
-    min-width: 0;
-    margin-right: 0;
-}
-
-.filter-drpp-item .filter-select2 select {
-    width: 100%;
-    max-width: 200px;
-    margin-left: 0;
-}
-
-/* Cari row on the same screen. "Cari" sits above its boxes the way "Filter" does, and the
-   boxes share the filter grid's left edge. Seven boxes plus Go land as 4 + 4 at 1440.
-   Scoped: .filter-search and .cari-input are shared with three other screens. */
-.cari-drpp {
-    display: block;
-}
-
-.cari-drpp-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 250px));
-    align-items: center;
-    gap: 14px 16px;
-    margin-top: 10px;
-    padding-left: 30px;
-}
-
-.cari-drpp-grid .cari-input {
-    width: 100%;
-    margin: 0;
-}
-
-.cari-drpp-grid .spm-button {
-    margin-left: 0;
-    justify-self: start;
-}
-
-/* Pembayaran BP filter row. Same grid as Monitoring DRPP, narrower tracks: the six
-   selects hold short values, so 260px lands on 4 columns at 1440px and 5 above it.
-   Scoped - .filter-monitoring, .filter-select2, .filter-search and .cari-input are
-   shared with the other monitoring screens. */
-.filter-bp {
-    box-sizing: border-box;
-}
-
-/* .filter-monitoring zeroes the vertical padding further down, so this has to outrank it */
-.pengajuan-filter.filter-bp {
-    padding-bottom: 16px;
-}
-
-.filter-bp-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 300px));
-    align-items: center;
-    column-gap: 24px;
-    row-gap: 14px;
-    margin-top: 6px;
-    padding-left: 30px;
-}
-
-.filter-bp-item {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-/* The shared margins are sized for the old inline run and overflow a grid track here;
-   min-width holds the selects on a common left edge down each column */
-.filter-bp-item .filter-label2 {
-    margin-left: 0;
-    min-width: 105px;
-}
-
-.filter-bp-item .filter-select {
-    flex: 1;
-    min-width: 0;
-    margin-right: 0;
-}
-
-.filter-bp-item .filter-select2 select {
-    width: 100%;
-    max-width: 185px;
-    margin-left: 0;
-    height: 28px;
-}
-
-/* Cari sits under the grid on the same left edge, its heading stacked like "Filter" */
-.cari-bp {
-    display: block;
-    margin-top: 16px;
-}
-
-.cari-bp .cari-input {
-    width: 220px;
-    margin: 0 0 0 30px;
-    border-bottom: 1px solid var(--theme-border, #c7ccd6);
 }
 
 /* Marks the Cari term inside the DRPP transaction table. <mark> carries a UA background,
@@ -2156,12 +2021,6 @@ input[type="number"]::-webkit-inner-spin-button {
     margin-right: 15px;
 }
 
-/* Monitoring DRPP styling */
-.filter-monitoring {
-    padding-top: 0px;
-    padding-bottom: 0px;
-}
-
 /* Upload Button */
 .upload-btn {
     display: flex;
@@ -2677,6 +2536,99 @@ input[type="number"]::-webkit-inner-spin-button {
     align-items: center;
     gap: 10px 14px;
     margin-top: 16px;
+}
+
+.filter-bar-fields {
+    margin-top: 0;
+}
+
+.bar-cari.daftar-date-filter {
+    margin-top: 0;
+}
+
+.daftar-date-filter .type-btn {
+    box-sizing: border-box;
+    width: auto;
+    max-width: 100%;
+}
+
+.daftar-date-filter input[type="date"] {
+    padding-inline-end: 10px;
+}
+
+.filter-bar-field {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.filter-bar-field .type-btn {
+    box-sizing: border-box;
+    width: auto;
+    max-width: 100%;
+}
+
+.bp-filter-panel {
+    container: bp-filters / inline-size;
+}
+
+.bp-filter-fields {
+    position: relative;
+}
+
+.bp-filter-fields .filter-bar-field {
+    max-width: calc(100% - 20px);
+    margin-right: 20px;
+}
+
+.bp-filter-fields .filter-bar-field .type-btn {
+    width: var(--bp-filter-width, auto);
+}
+
+.bp-filter-fields .bp-filter-sizer {
+    position: absolute;
+    visibility: hidden;
+    box-sizing: border-box;
+    width: auto;
+}
+
+@container bp-filters (max-width: 1200px) {
+    .bp-filter-fields {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, var(--bp-filter-width, 230px)));
+        gap: 16px 20px;
+        align-items: end;
+    }
+
+    .bp-filter-fields .filter-bar-field {
+        flex-direction: column;
+        align-items: stretch;
+        max-width: none;
+        min-width: 0;
+        margin-right: 0;
+    }
+
+    .bp-filter-fields .filter-bar-field .type-btn {
+        width: 100%;
+        min-width: 0;
+    }
+}
+
+@container bp-filters (max-width: 650px) {
+    .bp-filter-fields {
+        grid-template-columns: repeat(2, minmax(0, var(--bp-filter-width, 230px)));
+    }
+}
+
+@container bp-filters (max-width: 400px) {
+    .bp-filter-fields {
+        grid-template-columns: minmax(0, var(--bp-filter-width, 230px));
+    }
+}
+
+.drpp-search input[type="number"] {
+    appearance: textfield;
 }
 
 /* .type-btn is 230px, right for a unit kerja name and far too wide for a document number */

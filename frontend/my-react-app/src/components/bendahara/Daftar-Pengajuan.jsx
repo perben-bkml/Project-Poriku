@@ -351,27 +351,28 @@ function DaftarPengajuan(props){
     return (
         <>
         <CekSisaGup />
-        <div className="pengajuan bg-card">
+        <div className="pengajuan pengajuan-daftar bg-card">
         {isAlert && <PopupAlert isAlert={isAlert} severity={alertMessage.severity} message={alertMessage.message} />}
             <div className="pengajuan-filter">
-                <form className="filter-form">
-                    <label className="filter-label1">Filter dengan:</label>
-                    <div className="filter-select">
-                        <select onChange={handleFilterChange}>
-                            <option value=""/>
-                            <option value="month">Bulan</option>
-                            <option value="date">Tanggal</option>
-                        </select>
-                    </div>
-                    <label className="filter-label2">Opsi Filter:</label>
+                <div className="bar-cari daftar-date-filter" role="group" aria-label="Filter tanggal pengajuan">
+                    <label htmlFor="daftar-filter-mode">Filter dengan</label>
+                    <select id="daftar-filter-mode" className="type-btn" value={filterSelect}
+                            onChange={handleFilterChange}>
+                        <option value="">Semua Tanggal</option>
+                        <option value="month">Bulan</option>
+                        <option value="date">Tanggal</option>
+                    </select>
+                    {filterSelect && <label htmlFor="daftar-filter-date">Opsi Filter</label>}
                     {filterSelect === "month" &&
-                        <select className="filter-input1" onChange={handleFilterMonthChange}>
-                            {monthNames.map(month =>
+                        <select id="daftar-filter-date" className="type-btn" onChange={handleFilterMonthChange}>
+                            <option value="">Semua Bulan</option>
+                            {monthNames.slice(1).map(month =>
                                 <option key={month.value} value={month.value}>{month.title}</option>)}
                         </select>}
                     {filterSelect === "date" &&
-                        <input className="filter-input1" type="date" onChange={handleFilterInputChange} />}
-                </form>
+                        <input id="daftar-filter-date" className="type-btn" type="date"
+                               onChange={handleFilterInputChange} />}
+                </div>
                 <form className="bar-cari" onSubmit={cariSubmit}>
                     <label htmlFor="cari-nomor">
                         Cari {kategori === "perbaikan-pjk" ? "Nomor SPM / SPP" : kategori === "gup" ? "Nomor SPM" : "Nomor SPP"}

@@ -185,38 +185,41 @@ export default function MonitorPerubahanGaji(props) {
                 ))}
             </div>
 
-            <div className="pengajuan-filter filter-monitoring" style={{marginBottom: '50px'}}>
-                <h3 className="wide-card-title">Filter</h3>
-                <label className="filter-label2">Bulan:</label>
-                <div className="filter-select filter-select2">
-                    <select value={filterSelect.month} name="month" onChange={handleFilterChange}>
-                        {monthNames.map((month, index) => (
-                            <option key={index} value={month.value}>{month.title}</option>
-                        ))}
-                    </select>
-                </div>
-                {kategori === "surat-gaji" && <>
-                    <label className="filter-label2">Status Pegawai:</label>
-                    <div className="filter-select filter-select2">
-                        <select value={filterSelect.statusPegawai} name="statusPegawai" onChange={handleFilterChange}>
-                            <option value=""></option>
-                            {statusPegawaiOptions.map((status, index) => (
-                                <option key={index} value={status}>{status}</option>
-                            ))}
-                        </select>
-                    </div>
-                </>}
-                <label className="filter-label2">Baris:</label>
-                <div className="filter-select filter-select2">
-                    <select value={rowsPerPage} onChange={handleRowsPerPageChange}>
-                        {rowsPerPageOptions.map((rows, index) => (
-                            <option key={index} value={rows}>{rows}</option>
-                        ))}
-                    </select>
-                </div>
-            </div>
-
             <div className="bg-card">
+                <div className="pengajuan-filter">
+                    <div className="bar-cari filter-bar-fields" role="group" aria-label="Filter Monitor Perubahan Gaji">
+                        <div className="filter-bar-field">
+                            <label htmlFor="monitor-gaji-bulan">Bulan</label>
+                            <select id="monitor-gaji-bulan" className="type-btn" value={filterSelect.month}
+                                    name="month" onChange={handleFilterChange}>
+                                {monthNames.map(month => (
+                                    <option key={month.value} value={month.value}>{month.title || "Semua Bulan"}</option>
+                                ))}
+                            </select>
+                        </div>
+                        {kategori === "surat-gaji" && (
+                            <div className="filter-bar-field">
+                                <label htmlFor="monitor-gaji-status">Status Pegawai</label>
+                                <select id="monitor-gaji-status" className="type-btn" value={filterSelect.statusPegawai}
+                                        name="statusPegawai" onChange={handleFilterChange}>
+                                    <option value="">Semua Status</option>
+                                    {statusPegawaiOptions.map(status => (
+                                        <option key={status} value={status}>{status}</option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+                        <div className="filter-bar-field">
+                            <label htmlFor="monitor-gaji-rows">Baris per halaman</label>
+                            <select id="monitor-gaji-rows" className="type-btn" value={rowsPerPage}
+                                    onChange={handleRowsPerPageChange}>
+                                {rowsPerPageOptions.map(rows => (
+                                    <option key={rows} value={rows}>{rows}</option>
+                                ))}
+                            </select>
+                        </div>
+                    </div>
+                </div>
                 {isLoading ? <LoadingAnimate/> :
                     <div className="lihat-antri-table">
                         <TableDokumenGaji header={kategori === "surat-masuk" ? suratMasukHeadData : dokumenGajiHeadData} content={tableData}

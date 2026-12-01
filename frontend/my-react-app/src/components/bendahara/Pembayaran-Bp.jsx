@@ -1,4 +1,4 @@
- import {useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import apiClient from "../../lib/apiClient";
 import {BackgroundTaskContext} from "../../lib/BackgroundTasks";
 //Import Components
@@ -38,6 +38,22 @@ export default function PembayaranBp(props) {
     //State
     const [tableData, setTableData] = useState([]);
     const [options, setOptions] = useState(EMPTY_OPTIONS);
+    const filterSizer = useRef(null);
+    const [filterWidth, setFilterWidth] = useState(null);
+    const filterLabels = useMemo(() => [...new Set([
+        ...monthNames.map(month => month.title || "Semua Bulan"),
+        ...FILTER_FIELDS.flatMap(field => (field.options ?? options[field.name]).map(option => option.label)),
+    ])], [options]);
+
+    useLayoutEffect(() => {
+        const sizer = filterSizer.current;
+        // Measure a native select so the shared width includes its font, padding and arrow.
+        const measure = () => setFilterWidth(Math.ceil(sizer.getBoundingClientRect().width));
+        measure();
+        const observer = new ResizeObserver(measure);
+        observer.observe(sizer);
+        return () => observer.disconnect();
+    }, []);
     const [isLoading, setIsLoading] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const [totalPages, setTotalPages] = useState(0);
@@ -191,45 +207,43 @@ export default function PembayaranBp(props) {
 
     return (
         <div>
-            <div className="pengajuan-filter filter-monitoring filter-bp">
-                <h3 className="wide-card-title">Filter</h3>
-                <div className="filter-bp-grid">
-                    <div className="filter-bp-item">
-                        <label className="filter-label2" htmlFor="filter-bulan">Bulan:</label>
-                        <div className="filter-select filter-select2">
-                            <select id="filter-bulan" name="bulan" value={bulan ?? ""}
+            <div className="bg-card">
+                <div className="pengajuan-filter bp-filter-panel">
+                    <div className="bar-cari filter-bar-fields bp-filter-fields" role="group"
+                         aria-label="Filter Pembayaran BP"
+                         style={filterWidth ? {"--bp-filter-width": `${filterWidth}px`} : undefined}>
+                        <select ref={filterSizer} className="type-btn bp-filter-sizer" aria-hidden="true" disabled>
+                            {filterLabels.map(label => <option key={label}>{label}</option>)}
+                        </select>
+                        <div className="filter-bar-field">
+                            <label htmlFor="pembayaran-bp-bulan">Bulan</label>
+                            <select id="pembayaran-bp-bulan" className="type-btn" name="bulan" value={bulan ?? ""}
                                     onChange={handleBulanChange}>
                                 {monthNames.map(month => (
-                                    <option key={month.value} value={month.value}>{month.title || "Semua"}</option>
+                                    <option key={month.value} value={month.value}>{month.title || "Semua Bulan"}</option>
                                 ))}
                             </select>
                         </div>
-                    </div>
-                    {FILTER_FIELDS.map(({name, label, options: tetap}) => (
-                        <div className="filter-bp-item" key={name}>
-                            <label className="filter-label2" htmlFor={`filter-${name}`}>{label}:</label>
-                            <div className="filter-select filter-select2">
-                                <select id={`filter-${name}`} name={name} value={filterSelect[name]}
-                                        onChange={handleFilterChange}>
+                        {FILTER_FIELDS.map(({name, label, options: tetap}) => (
+                            <div className="filter-bar-field" key={name}>
+                                <label htmlFor={`pembayaran-bp-filter-${name}`}>{label}</label>
+                                <select id={`pembayaran-bp-filter-${name}`} className="type-btn" name={name}
+                                        value={filterSelect[name]} onChange={handleFilterChange}>
                                     {!tetap && <option value="">Semua</option>}
                                     {(tetap ?? options[name]).map(option => (
                                         <option key={option.value} value={option.value}>{option.label}</option>
                                     ))}
                                 </select>
                             </div>
-                        </div>
-                    ))}
+                        ))}
+                    </div>
+                    <div className="bar-cari" style={{marginTop: "40px"}}>
+                        <label htmlFor="pembayaran-bp-cari-spm">Cari Nomor SPM</label>
+                        <input id="pembayaran-bp-cari-spm" className="type-btn bar-cari-nomor" type="text"
+                               name="cari" value={cariInput} placeholder="mis. 00123" onChange={handleCariChange}/>
+                    </div>
                 </div>
-
-                <div className="filter-search cari-bp">
-                    <h3 className="wide-card-title">Cari</h3>
-                    <input className="cari-input" type="text" name="cari" value={cariInput}
-                           placeholder="Nomor SPM..." onChange={handleCariChange}/>
-                </div>
-            </div>
-
-            <div className="bg-card">
-                <div className='form-submit bp-toolbar'>
+                <div className='form-submit bp-toolbar' style={{marginTop: "30px"}}>
                     <SubmitButton value='Tambah Data' name='tambah-pembayaran-bp'
                                   onClick={() => setPanel({mode: "buat", record: null})}/>
                     <input className="btn-submit btn-submit-wide" type="button" style={{cursor: 'pointer'}}

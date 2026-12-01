@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import apiClient from "../../lib/apiClient";
 //Import Components
 import LoadingAnimate from "../../ui/loading.jsx";
@@ -30,11 +30,11 @@ const FILTER_KOSONG = { satker: "", pungutan: "", setoran: "", month: "", jenisP
 
 const asOptions = (list, value, label) => list.map(item => ({ value: item[value], label: item[label] }));
 const FILTER_SELECTS = [
-    { name: "satker", label: "Satker:", options: asOptions(userSatkerNames, "title", "value") },
-    { name: "pungutan", label: "Pungutan:", options: pajakStatus.map(status => ({ value: status, label: status })) },
-    { name: "setoran", label: "Setoran:", options: pajakStatus.map(status => ({ value: status, label: status })) },
-    { name: "month", label: "Bulan:", options: asOptions(monthNames, "value", "title") },
-    { name: "jenisPajak", label: "Jenis Pajak:", options: jenisPajakOptions },
+    { name: "satker", label: "Unit Kerja", options: asOptions(userSatkerNames, "title", "value") },
+    { name: "pungutan", label: "Pungutan", options: pajakStatus.map(status => ({ value: status, label: status })) },
+    { name: "setoran", label: "Setoran", options: pajakStatus.map(status => ({ value: status, label: status })) },
+    { name: "month", label: "Bulan", options: asOptions(monthNames, "value", "title") },
+    { name: "jenisPajak", label: "Jenis Pajak", options: jenisPajakOptions },
 ];
 
 export default function MonitoringDrpp(props) {
@@ -175,8 +175,8 @@ export default function MonitoringDrpp(props) {
         });
     }
 
-    // Handle Cari input request when onBlur
-    function handleCariSearch () {
+    function handleCariSearch (event) {
+        event.preventDefault();
         setCurrentPage(1);
         localStorage.removeItem('monitoring-drpp-pagination');
         setCariSelect(cariInput)
@@ -190,38 +190,34 @@ export default function MonitoringDrpp(props) {
                     <Card key={index} title={card} content={cardContent[index]} />
                 ))}
             </div>
-            <div className="pengajuan-filter filter-monitoring filter-drpp">
-                <h3 className="wide-card-title">Filter</h3>
-                    <div className="filter-drpp-grid">
+            <div className="bg-card">
+                <div className="pengajuan-filter">
+                    <div className="bar-cari filter-bar-fields" role="group" aria-label="Filter Monitoring DRPP">
                         {FILTER_SELECTS.map(({ name, label, options }) => (
-                            <div className="filter-drpp-item" key={name}>
-                                <label className="filter-label2" htmlFor={`filter-${name}`}>{label}</label>
-                                <div className="filter-select filter-select2">
-                                    <select id={`filter-${name}`} name={name} value={filterSelect[name]}
-                                            onChange={event => handleFilterChange(event)}>
-                                        {options.map(option => (
-                                            <option key={option.value} value={option.value}>{option.label}</option>
-                                        ))}
-                                    </select>
-                                </div>
+                            <div className="filter-bar-field" key={name}>
+                                <label htmlFor={`drpp-filter-${name}`}>{label}</label>
+                                <select className="type-btn" id={`drpp-filter-${name}`} name={name}
+                                        value={filterSelect[name]} onChange={handleFilterChange}>
+                                    {options.map(option => (
+                                        <option key={option.value} value={option.value}>
+                                            {option.value ? option.label : `Semua ${label}`}
+                                        </option>
+                                    ))}
+                                </select>
                             </div>
                         ))}
                     </div>
-
-                    <div className="filter-search cari-drpp">
-                        <h3 className="wide-card-title">Cari</h3>
-                        <div className="cari-drpp-grid">
-                            {CARI_INPUTS.map(({ name, type, inputMode, placeholder }) => (
-                                <input key={name} className="cari-input" type={type} inputMode={inputMode}
-                                       name={name} value={cariInput[name]} placeholder={placeholder}
-                                       onWheel={e => e.currentTarget.blur()} onChange={e => handleCariChange(e)} />
-                            ))}
-                            <button className="cari spm-button" onClick={handleCariSearch}>Go</button>
-                        </div>
-                    </div>
-
-            </div>
-            <div className="bg-card">
+                    <form className="bar-cari drpp-search" onSubmit={handleCariSearch} aria-label="Cari Monitoring DRPP">
+                        <span>Cari</span>
+                        {CARI_INPUTS.map(({ name, type, inputMode, placeholder }) => (
+                            <input key={name} className="type-btn bar-cari-nomor" type={type} inputMode={inputMode}
+                                   name={name} value={cariInput[name]} placeholder={placeholder}
+                                   aria-label={placeholder.replace("...", "")}
+                                   onWheel={event => event.currentTarget.blur()} onChange={handleCariChange}/>
+                        ))}
+                        <button className="spm-button" type="submit">Cari</button>
+                    </form>
+                </div>
                 {isLoading ? <LoadingAnimate /> :
                 <div className="lihat-antri-table" >
                     <TableKelola type="monitor" header={placeholderTable} content={tableContent}
@@ -236,7 +232,8 @@ export default function MonitoringDrpp(props) {
     )
 }
 
-// Only the prop this screen's highlight feature added; the rest predate it
 MonitoringDrpp.propTypes = {
+    changeComponent: PropTypes.func,
+    aksiData: PropTypes.func,
     sorotData: PropTypes.func,
 };

@@ -2755,6 +2755,18 @@ input[type="number"]::-webkit-inner-spin-button {
     gap: 16px 20px;
 }
 
+.bar-cari-pjk.kelola-month-filter {
+    margin-top: 0px;
+    margin-bottom: 36px;
+}
+
+.pjk-filter-fields.kelola-month-filter-fields {
+    grid-template-columns: minmax(0, 240px) auto;
+    align-items: end;
+    justify-content: start;
+    column-gap: 12px;
+}
+
 .pjk-filter-field {
     display: flex;
     flex-direction: column;

@@ -3,7 +3,7 @@ import apiClient from '../../lib/apiClient';
 //Import components
 import { WideTableCard } from '../../ui/cards.jsx';
 import BatasGup from './Batas-Gup.jsx';
-import { headData1, headData2, headData3, headData4, headDataPjk, STATUS_DIPERBAIKI } from './head-data.js';
+import { headData1, headData2, headData3, headData4, headDataPjk, monthNames, STATUS_DIPERBAIKI } from './head-data.js';
 import PropTypes from "prop-types";
 
 // Pajak (12) or Anggaran (13) answered with anything but OK - the bendahara flagged
@@ -20,6 +20,8 @@ const diperbaiki = row => bermasalah(row) && String(row[PERBAIKAN] ?? "").trim()
 
 // Each tab groups the original per-status tables it used to show as its own always-visible
 // card; source/columns index into the 'Write Antrian' row exactly as before the tab UI
+const completedRows = data => [...(data[4] || []), ...(data[5] || [])];
+
 const SECTIONS = [
     {card: "Dalam Antrian", tables: [
         {title: "Pengajuan Belum Verifikasi", head: headData1,
@@ -49,10 +51,10 @@ const SECTIONS = [
             source: data => data[3], columns: [0, 2, 3, 4, 6, 11, 7],
             empty: "Tidak ada pengajuan yang diajukan hari ini."},
     ]},
-    {card: "Sudah Diajukan", tables: [
-        {title: "Sudah Diajukan Bulan Ini", head: headData4,
-            source: data => [...(data[4] || []), ...(data[5] || [])], columns: [0, 2, 3, 4, 6, 11, 8, 9, 10, 7],
-            empty: "Tidak ada pengajuan yang sudah diajukan bulan ini."},
+    {card: "Sudah Diajukan", monthFilter: true, tables: [
+        {title: "Pengajuan yang Sudah Diajukan", head: headData4,
+            source: completedRows, columns: [0, 2, 3, 4, 6, 11, 8, 9, 10, 7],
+            empty: "Tidak ada pengajuan untuk periode ini."},
     ]},
 ];
 
@@ -61,6 +63,11 @@ const TAB_KEY = 'kelolaTabBendahara';
 function KelolaPengajuan(props) {
     const [data, setData] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
+    const [month, setMonth] = useState("");
+    const [monthResult, setMonthResult] = useState(null);
+    const [retry, setRetry] = useState(0);
+    const monthLoading = Boolean(month && monthResult?.month !== month);
+    const monthError = monthResult?.month === month && monthResult.error;
     const [activeCard, setActiveCard] = useState(() => localStorage.getItem(TAB_KEY) || "");
 
     useEffect(() => {
@@ -76,22 +83,86 @@ function KelolaPengajuan(props) {
         })();
     }, [])
 
+    useEffect(() => {
+        if (!month) return;
+        const controller = new AbortController();
+
+        apiClient.get('/bendahara/kelola-ajuan', {
+            params: { bulan: month },
+            signal: controller.signal,
+        }).then(response => {
+            if (!controller.signal.aborted) {
+                setMonthResult({ month, rows: completedRows(response.data.data) });
+            }
+        }).catch(() => {
+            if (!controller.signal.aborted) {
+                setMonthResult({ month, rows: [], error: true });
+            }
+        });
+
+        return () => controller.abort();
+    }, [month, retry]);
+
     const sections = useMemo(() => SECTIONS.map(section => {
-        const tables = section.tables.map(table => ({...table, rows: table.source(data) || []}));
+        const filtered = section.monthFilter && month;
+        const tables = section.tables.map(table => ({
+            ...table,
+            rows: filtered
+                ? (monthResult?.month === month ? monthResult.rows : [])
+                : table.source(data) || [],
+        }));
         const badgeCount = (type) => tables
             .filter(table => table.badge === type)
             .reduce((sum, table) => sum + table.rows.length, 0);
         return {...section, tables, count: tables.reduce((sum, table) => sum + table.rows.length, 0),
             alertCount: badgeCount("alert"), warnCount: badgeCount("warn")};
-    }), [data]);
+    }), [data, month, monthResult]);
 
     // A remembered tab can be a card name from before the 7-to-4 merge
     const active = sections.find(section => section.card === activeCard) || sections[0];
+
+    const activeLoading = active.monthFilter && month ? monthLoading : isLoading;
 
     const selectTab = (card) => {
         setActiveCard(card);
         localStorage.setItem(TAB_KEY, card);
     };
+
+    const selectMonth = (value) => {
+        setMonthResult(null);
+        setMonth(value);
+    };
+
+    const monthFilter = (
+        <div className="bar-cari bar-cari-pjk kelola-month-filter">
+            <div className="pjk-filter-fields kelola-month-filter-fields">
+                <div className="pjk-filter-field">
+                    <label htmlFor="kelola-ajuan-bulan">Bulan pengajuan</label>
+                    <select id="kelola-ajuan-bulan" className="type-btn" value={month}
+                        onChange={event => selectMonth(event.target.value)}>
+                        <option value="">Periode bawaan</option>
+                        {monthNames.slice(1).map(option => (
+                            <option key={option.value} value={option.value}>{option.title}</option>
+                        ))}
+                    </select>
+                </div>
+                {month && (
+                    <button className="spm-button pjk-filter-reset" type="button"
+                        onClick={() => selectMonth("")}>Reset</button>
+                )}
+            </div>
+        </div>
+    );
+
+    const monthLoadError = (
+        <p className="kelola-empty" role="alert">
+            Gagal memuat pengajuan.{" "}
+            <button className="spm-button" type="button" onClick={() => {
+                setMonthResult(null);
+                setRetry(attempt => attempt + 1);
+            }}>Coba lagi</button>
+        </p>
+    );
 
     return (
         <div className='kelola-container'>
@@ -104,7 +175,7 @@ function KelolaPengajuan(props) {
                             onClick={() => selectTab(section.card)}
                             className={`kelola-tab${isActive ? " kelola-tab-active" : ""}`}>
                             <span className='kelola-tab-label'>{section.card}</span>
-                            <span className='kelola-tab-count'>{isLoading ? "-" : section.count}</span>
+                            <span className='kelola-tab-count'>{(section.monthFilter && month ? monthLoading || monthError : isLoading) ? "-" : section.count}</span>
                             {!isLoading && section.alertCount > 0 &&
                                 <span className='kelola-tab-count kelola-tab-count-alert'>{section.alertCount}</span>}
                             {!isLoading && section.warnCount > 0 &&
@@ -113,21 +184,16 @@ function KelolaPengajuan(props) {
                     );
                 })}
             </div>
-            {/* Keyed per table (titles are unique across every tab) so TableKelola remounts
-                on tab switch: its page number is internal state, and page 3 of one table is
-                out of range in the next */}
             {active.tables.map(table => (
-                !isLoading && table.rows.length === 0 ? (
-                    <div key={table.title} className='bg-card wide-card'>
-                        <h2 className='wide-card-title'>{table.title}</h2>
-                        <p className='kelola-empty'>{table.empty}</p>
-                    </div>
-                ) : (
-                    <WideTableCard key={table.title} title={table.title} tableHead={table.head}
-                        tableContent={table.rows.map(row => table.columns.map(index => row[index]))}
-                        fullContent={table.rows} loading={isLoading}
-                        changeComponent={props.changeComponent} aksiData={props.aksiData}/>
-                )
+                <WideTableCard key={table.title} title={table.title} tableHead={table.head}
+                    tableKey={active.monthFilter ? month : undefined}
+                    toolbar={active.monthFilter ? monthFilter : undefined}
+                    tableContent={table.rows.map(row => table.columns.map(index => row[index]))}
+                    fullContent={table.rows} loading={activeLoading}
+                    emptyContent={!activeLoading && table.rows.length === 0
+                        ? (active.monthFilter && monthError ? monthLoadError : <p className="kelola-empty">{table.empty}</p>)
+                        : undefined}
+                    changeComponent={props.changeComponent} aksiData={props.aksiData}/>
             ))}
         </div>
     )

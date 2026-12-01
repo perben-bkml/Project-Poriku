@@ -31,7 +31,7 @@ const getFormattedDate = () => {
     // Get date in yyyy-mm-dd
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, '0'); // Months are zero-based
-    const prevMonth = String(date.getMonth()).padStart(2, '0'); // Prev Month
+    const previousMonth = new Date(year, date.getMonth() - 1, 1);
     const day = String(date.getDate()).padStart(2, '0');
     const fullDateFormat = `${year}-${month}-${day}`;
     // Get time in hh:mm:ss
@@ -42,7 +42,7 @@ const getFormattedDate = () => {
     // Date in yyyy-mm
     const MonthDateFormat = `${year}-${month}`;
     // Previous Month
-    const PrevMonthDate =  `${year}-${prevMonth}`;
+    const PrevMonthDate = `${previousMonth.getFullYear()}-${String(previousMonth.getMonth() + 1).padStart(2, '0')}`;
     // Timestamp for Verifikasi
     const fullDateTimeVerifFormat = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`
     return {
@@ -2699,47 +2699,47 @@ app.delete("/bendahara/delete-ajuan", async (req, res) => {
 
 //Kelola-Pengajuan handlers
 app.get("/bendahara/kelola-ajuan", async (req, res) => {
+    const { bulan } = req.query;
+    const filterMonth = bulan !== undefined;
+    if (filterMonth && (typeof bulan !== "string" || !/^(0[1-9]|1[0-2])$/.test(bulan))) {
+        return res.status(400).json({ error: "Bulan harus dalam format 01–12." });
+    }
+
     const { MonthDateFormat, PrevMonthDate } = getFormattedDate();
-    const datePrefixes = [MonthDateFormat, PrevMonthDate];
+    const selectedYear = getRequestYear(req);
+    const isHistoricalYear = selectedYear !== MonthDateFormat.slice(0, 4);
+    const datePrefixes = filterMonth ? [`${selectedYear}-${bulan}`] : [MonthDateFormat, PrevMonthDate];
+    const filterByStatus = (rows, status) => {
+        const wanted = Array.isArray(status) ? status : [status];
+        return rows.filter(row => wanted.some(value => row.includes(value)));
+    };
+    const completedRows = rows => [
+        filterByStatus(rows, "Sudah Diterbitkan DRPP"),
+        filterByStatus(rows, STATUS_SUDAH_MAJU),
+    ];
+
       try {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
 
-        // Check if selected year is different from current year
-        const selectedYear = req.query.year || req.body.year || new Date().getFullYear().toString();
-        const currentYear = new Date().getFullYear().toString();
-        const isHistoricalYear = selectedYear !== currentYear;
-
-        // Column B drives the date filter; the verifikasi antrian rides alongside it so the
-        // PJK status of each mirror row costs no extra round trip.
+        // The month picker only uses the completed buckets, which need no PJK mirror data.
         const [response, mirrorResponse] = await Promise.all([
             readRange(sheets, spreadsheetId, "'Write Antrian'!B:B"),
-            readRange(
+            filterMonth ? null : readRange(
                 sheets,
                 spreadsheetId,
                 `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.antrianLastColumn}`,
             ),
         ]);
 
-        // Get all rows
-        const allRows = response.data.values || [];
+        const filteredRows = (response.data.values || [])
+            .map((row, index) => ({ date: row[0], rowIndex: index + 1 }))
+            .filter(({ date }) => date && (
+                (!filterMonth && isHistoricalYear) ||
+                datePrefixes.some(prefix => String(date).startsWith(`${prefix}-`))
+            ));
 
-        // Filter rows based on year selection
-        let filteredRows;
-        if (isHistoricalYear) {
-            // If viewing historical year, show all data (no date filter)
-            filteredRows = allRows
-                .map((row, index) => ({ date: row[0], rowIndex: index + 1 }))
-                .filter(row => row.date); // Only filter out empty dates
-        } else {
-            // If current year, filter by this month and previous month
-            filteredRows = allRows
-                .map((row, index) => ({ date: row[0], rowIndex: index + 1 }))
-                .filter(row => row.date && datePrefixes.some(prefix => row.date.startsWith(prefix)));
-        }
-
-        // Error handling if no keyword found
         if (filteredRows.length === 0) {
-            return res.status(404).json({ error: "No matching rows found." });
+            return res.json({ data: [[], [], [], [], [], [], []] });
         }
         // Sort rows in reverse order (latest dates first)
         const reversedRows = filteredRows.reverse();
@@ -2773,10 +2773,8 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
             return row;
         });
 
-        // Function to filter arrays
-        function filterByStatus(array, status) {
-            const wanted = Array.isArray(status) ? status : [status];
-            return array.filter(row => wanted.some(value => row.includes(value)));
+        if (filterMonth) {
+            return res.json({ data: [[], [], [], [], ...completedRows(rowData), []] });
         }
 
         // PJK status of each mirror row, keyed the same way delete and edit pair them
@@ -2818,10 +2816,7 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
             sedangAll.filter(row => !waitingPjk(row)),
             sudahAll.filter(row => !waitingPjk(row)),
             filterByStatus(rowData, "Diajukan Hari Ini"),
-            filterByStatus(rowData, "Sudah Diterbitkan DRPP"),
-            // STATUS_SUDAH_MAJU, not the one status: a row that reached Sudah SP2D used to
-            // match no bucket at all and disappeared from Kelola Pengajuan entirely
-            filterByStatus(rowData, STATUS_SUDAH_MAJU),
+            ...completedRows(rowData),
             menungguPJK,
         ] });
 

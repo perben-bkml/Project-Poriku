@@ -116,7 +116,10 @@ function BuatPengajuan(props) {
     const rowFlow = isBuat ? null : (props.passedData?.[10] || (isTabelPenuh ? "gup" : "verif"));
     // GUP/PTUP keep the Bupot on their own row and the PJK on the mirror row, which the
     // daftar carries across separately. Every other jenis only ever has a PJK.
-    const statusStyle = daftarStatusStyle(props.passedData?.[8]);
+    const statusPengajuan = props.passedData?.[8];
+    const statusStyle = daftarStatusStyle(statusPengajuan);
+    const hideCatatanBendahara = componentType === "lihat"
+        && String(statusPengajuan ?? "").trim().replace(/\s+/g, " ").toLowerCase() === "sudah sp2d";
     const catatanBendahara = rowFlow === "gup" ? props.passedData?.[13] : "";
     const catatanPjk = rowFlow === "gup" ? props.passedData?.[14] : props.passedData?.[13];
     const bupotLink = rowFlow === "gup" ? (props.passedData?.[9] || "") : "";
@@ -1198,10 +1201,12 @@ function BuatPengajuan(props) {
             (props.passedData && (<div className="ajuan-info">
                 <span className="ajuan-info-label">Status Pengajuan:</span>
                 <span className="ajuan-info-status" style={{ backgroundColor: statusStyle.bg, color: statusStyle.fg }}>
-                    {props.passedData[8] || "\u2014"}
+                    {statusPengajuan || "\u2014"}
                 </span>
-                <span className="ajuan-info-label">Catatan Bendahara:</span>
-                <p className="ajuan-info-catatan">{catatanBendahara || "\u2014"}</p>
+                {!hideCatatanBendahara && <>
+                    <span className="ajuan-info-label">Catatan Bendahara:</span>
+                    <p className="ajuan-info-catatan">{catatanBendahara || "\u2014"}</p>
+                </>}
                 <span className="ajuan-info-label">Catatan Verifikator PJK:</span>
                 <p className="ajuan-info-catatan">{catatanPjk || "\u2014"}</p>
             </div>))

@@ -1,4 +1,4 @@
-import {useContext, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useContext, useEffect, useMemo, useRef, useState} from 'react';
 import apiClient from "../../lib/apiClient";
 import {AuthContext} from "../../lib/AuthContext";
 // Import Components
@@ -89,7 +89,9 @@ export default function KelolaKkp() {
     // other - the two come from different sources, Postgres and the Pembayaran BP sheet.
     const [transaksi, setTransaksi] = useState(null);
     const [isTransaksi, setIsTransaksi] = useState(false);
+    const permintaanTransaksi = useRef(0);
     const [tabTransaksi, setTabTransaksi] = useState("belum");
+    const [cariKode, setCariKode] = useState("");
     const [ubahBaris, setUbahBaris] = useState(null);
 
     // Which reference table the one card shows. Both filters are kept so switching back
@@ -105,10 +107,10 @@ export default function KelolaKkp() {
         localStorage.setItem(KATEGORI_KEY, kunci);
     }
 
-    function showAlert(severity, message) {
+    const showAlert = useCallback((severity, message) => {
         setAlert({severity, message});
         setTimeout(() => setAlert(null), 5000);
-    }
+    }, []);
 
     async function fetchSbm(quiet = false) {
         try {
@@ -126,23 +128,28 @@ export default function KelolaKkp() {
         }
     }
 
-    async function fetchTransaksi() {
+    const fetchTransaksi = useCallback(async () => {
+        const permintaan = ++permintaanTransaksi.current;
         try {
             setIsTransaksi(true);
             const response = await apiClient.get('/kkp/transaksi');
-            setTransaksi(response.data);
+            if (permintaan === permintaanTransaksi.current) setTransaksi(response.data);
         } catch (error) {
+            if (permintaan !== permintaanTransaksi.current) return;
             console.log("Failed fetching transaksi KKP.", error);
             showAlert("error", error?.response?.data?.message || "Gagal memuat transaksi KKP.");
         } finally {
-            setIsTransaksi(false);
+            if (permintaan === permintaanTransaksi.current) setIsTransaksi(false);
         }
-    }
+    }, [showAlert]);
 
     useEffect(() => {
         fetchSbm();
-        if (!hanyaKalkulator) fetchTransaksi();
     }, []);
+
+    useEffect(() => {
+        if (!hanyaKalkulator && kategori === "kkp") fetchTransaksi();
+    }, [fetchTransaksi, hanyaKalkulator, kategori]);
 
     // The whole group takes one number, so this is asked for once per Kode rather than
     // typed on every row
@@ -460,9 +467,11 @@ export default function KelolaKkp() {
 
     // Two categories over the same groups, the way the reference card splits its two tables
     const semuaGrup = transaksi?.grup || [];
+    const kodeDicari = kunci(cariKode);
+    const grupTampil = kodeDicari ? semuaGrup.filter(item => kunci(item.kode).includes(kodeDicari)) : semuaGrup;
     const daftarTransaksi = [
-        {kunci: "belum", label: kkpStatusBelum, grup: semuaGrup.filter(item => !item.lunas)},
-        {kunci: "sudah", label: kkpStatusSudah, grup: semuaGrup.filter(item => item.lunas)},
+        {kunci: "belum", label: kkpStatusBelum, grup: grupTampil.filter(item => !item.lunas)},
+        {kunci: "sudah", label: kkpStatusSudah, grup: grupTampil.filter(item => item.lunas)},
     ];
     const transaksiAktif = daftarTransaksi.find(item => item.kunci === tabTransaksi) || daftarTransaksi[0];
 
@@ -734,6 +743,12 @@ export default function KelolaKkp() {
                                    onClick={fetchTransaksi}/>
                         </div>
                     </div>
+                    <div className="bar-cari kkp-filter-kode">
+                        <label htmlFor="kkp-cari-kode">Cari Kode</label>
+                        <input id="kkp-cari-kode" className="type-btn bar-cari-nomor" type="search"
+                               placeholder="mis. DATIN01" value={cariKode}
+                               onChange={event => setCariKode(event.target.value)}/>
+                    </div>
                     <div className="kkp-tabs" role="tablist">
                         {daftarTransaksi.map(item => {
                             const aktif = item.kunci === transaksiAktif.kunci;
@@ -753,7 +768,8 @@ export default function KelolaKkp() {
                         ? <LoadingAnimate/>
                         : <TableTransaksiKkp grup={transaksiAktif.grup} warna={warnaUnit} onSpm={beriNomorSpm}
                                              onUbah={setUbahBaris} onHapus={hapusTransaksi}
-                                             kosong={`Belum ada transaksi berstatus ${transaksiAktif.label}.`}/>}
+                                             kosong={kodeDicari ? `Tidak ada Kode yang cocok di ${transaksiAktif.label}.`
+                                                 : `Belum ada transaksi berstatus ${transaksiAktif.label}.`}/>}
                     <br/><br/>
                 </div>
 

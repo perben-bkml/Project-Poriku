@@ -9,6 +9,7 @@ import cookieParser from "cookie-parser";
 import session from "express-session";
 import 'dotenv/config'
 import dateFormat from "dateformat";
+import mime from 'mime-types';
 import multer from 'multer';
 import stream from 'stream';
 import readXlsxFile from 'read-excel-file/node';
@@ -8072,6 +8073,10 @@ function pembayaranBpOptions(records) {
 
 // Grid data, not values.get: the only read carrying the hyperlinks in M and S. Not
 // trimmed like values.get either, so the blank tail is dropped on No.
+const pembayaranBpRecordsFromGrid = (rowData = []) => rowData
+    .map((row, index) => pembayaranBpToRecord(row.values, PEMBAYARAN_BP_FIRST_ROW + index))
+    .filter(record => record.no !== "");
+
 async function readPembayaranBpRecords(spreadsheetId, sheetName) {
     const response = await withBackoff(() => sheets.spreadsheets.get({
         spreadsheetId,
@@ -8079,9 +8084,7 @@ async function readPembayaranBpRecords(spreadsheetId, sheetName) {
         ranges: [`'${sheetName}'!${PEMBAYARAN_BP_RANGE}`],
         fields: "sheets(data(rowData(values(formattedValue,hyperlink))))",
     }));
-    return (response.data.sheets?.[0]?.data?.[0]?.rowData || [])
-        .map((row, index) => pembayaranBpToRecord(row.values, PEMBAYARAN_BP_FIRST_ROW + index))
-        .filter(record => record.no !== "");
+    return pembayaranBpRecordsFromGrid(response.data.sheets?.[0]?.data?.[0]?.rowData);
 }
 
 app.get("/bendahara/pembayaran-bp", async (req, res) => {
@@ -9185,7 +9188,7 @@ const KKP_COLUMNS = [
 const KKP_RANGE = `'${DATABASE_KKP_SHEET}'!A${DATABASE_KKP_FIRST_ROW}:M`;
 
 const KKP_TRANSAKSI_VIA = ["Traveloka", "Tiket.com", "Payment Link", "EDC", "Shopee",
-    "Tokopedia", "Gojek/Grab", "KAI Access"];
+    "Tokopedia", "Gojek/Grab", "KAI Access", "Pembelian Lisensi"];
 
 const KKP_LABEL = {
     namaPic: "Nama PIC", namaPejalan: "Nama Pejalan", unitKerja: "Unit Kerja",
@@ -9240,25 +9243,6 @@ function kkpToRecord(cells, rowNumber) {
     return record;
 }
 
-// Grid data, not values.get: the hyperlink in M comes back no other way.
-async function readKkpRecords(spreadsheetId) {
-    const response = await withBackoff(() => sheets.spreadsheets.get({
-        spreadsheetId,
-        includeGridData: true,
-        ranges: [KKP_RANGE],
-        fields: "sheets(data(rowData(values(formattedValue,hyperlink))))",
-    }));
-    return (response.data.sheets?.[0]?.data?.[0]?.rowData || [])
-        .map((row, index) => kkpToRecord(row.values, DATABASE_KKP_FIRST_ROW + index))
-        .filter(record => record.no !== "" || record.kode !== "" || record.namaPejalan !== "");
-}
-
-// Same TTL and same cache as the Pembayaran BP snapshot this screen reads alongside it
-const kkpRowsKey = (spreadsheetId) => `kkp|${spreadsheetId}`;
-const bacaKkp = (spreadsheetId) => cached(kkpRowsKey(spreadsheetId),
-    () => readKkpRecords(spreadsheetId), PEMBAYARAN_BP_SEARCH_TTL_MS);
-const forgetKkpRows = (spreadsheetId) => pembayaranBpCache.delete(kkpRowsKey(spreadsheetId));
-
 // The payment sheet's verdict per SPM. Either answer means the money moved: a finished
 // Status Bayar Penerima, or a Bukti Bayar file on a row whose status is not filled in yet.
 // Also carries the Nilai SP2D, summed because one SPM can occupy more than one row there.
@@ -9306,16 +9290,76 @@ function kkpGrup(baris, ringkasSpm) {
     return grup;
 }
 
+const unitKkpUntukPencocokan = (unit) => normalizeSatker(aksiUnitKerja(unit) || unit);
+
+function cocokkanSpmKkp({ baris, grup, pembayaran, ringkasSpm }) {
+    const spmTerpakai = new Set(baris.map(row => spmDigits(row.nomorSpm)).filter(Boolean));
+    const menurutNominal = new Map();
+    for (const item of grup.values()) {
+        if (!item.kode || item.lunas || item.nomorSpm || !Number.isSafeInteger(item.total) || item.total <= 0) continue;
+        const kelompok = menurutNominal.get(item.total) || { kode: [], spm: new Map() };
+        kelompok.kode.push(item);
+        menurutNominal.set(item.total, kelompok);
+    }
+    for (const record of pembayaran) {
+        if (!cocokJenis(record.jenis, "GUP KKP") || !/^\d+$/.test(record.nomorSpm)) continue;
+        const spm = spmDigits(record.nomorSpm);
+        const nilai = parseRupiah(record.nilaiSp2d);
+        const kelompok = menurutNominal.get(nilai);
+        // A shared SPM can span several payment rows. An individual amount must also
+        // cover that SPM's full value before we link an entire KKP group to it.
+        if (!spm || spmTerpakai.has(spm) || !kelompok || ringkasSpm.get(spm)?.nilai !== nilai) continue;
+        const calon = kelompok.spm.get(spm) || { nomorSpm: record.nomorSpm.padStart(5, "0"), unit: new Set() };
+        calon.unit.add(unitKkpUntukPencocokan(record.unitKerja));
+        kelompok.spm.set(spm, calon);
+    }
+
+    const pasangan = [];
+    for (const { kode, spm } of menurutNominal.values()) {
+        const calon = [...spm.values()];
+        if (!calon.length) continue;
+        if (kode.length === 1 && calon.length === 1) {
+            pasangan.push({ item: kode[0], nomorSpm: calon[0].nomorSpm });
+            continue;
+        }
+        const unitKode = kode.map(item => ({ item, unit: unitKkpUntukPencocokan(item.unitKerja) }));
+        for (const { item, unit } of unitKode) {
+            if (!unit || unitKode.filter(kandidat => kandidat.unit === unit).length !== 1) continue;
+            const pilihan = calon.filter(kandidat => kandidat.unit.has(unit));
+            if (pilihan.length !== 1) continue;
+            if (unitKode.filter(kandidat => kandidat.unit && pilihan[0].unit.has(kandidat.unit)).length !== 1) continue;
+            pasangan.push({ item, nomorSpm: pilihan[0].nomorSpm });
+        }
+    }
+    return pasangan;
+}
+
+async function isiSpmOtomatisKkp(spreadsheetId, konteks) {
+    const pasangan = cocokkanSpmKkp(konteks);
+    if (!pasangan.length) return konteks.grup;
+
+    const perubahan = pasangan.flatMap(({ item, nomorSpm }) => {
+        const status = konteks.ringkasSpm.get(spmDigits(nomorSpm)).lunas ? KKP_SUDAH : KKP_BELUM;
+        return item.baris.map(row => ({ row, status, nomorSpm }));
+    });
+    const data = perubahan.map(({ row, status, nomorSpm }) => ({
+        range: `'${DATABASE_KKP_SHEET}'!K${row.rowNumber}:L${row.rowNumber}`,
+        values: [[status, nomorSpm]],
+    }));
+    await writeRanges(sheets, spreadsheetId, data, "RAW");
+
+    for (const { row, status, nomorSpm } of perubahan) Object.assign(row, { nomorSpm, status });
+    return kkpGrup(konteks.baris, konteks.ringkasSpm);
+}
+
 // Correcting column K is a courtesy to whoever opens the spreadsheet itself - the response
-// already carries the derived status, so a failed write must not fail the read. The cached
-// records are updated in step, so the correction is not re-attempted for the next minute.
+// already carries the derived status, so a failed write must not fail the read.
 async function selaraskanStatusKkp(spreadsheetId, grup) {
     const data = [];
     for (const item of grup.values()) {
         for (const row of item.baris) {
             if (row.status === item.status) continue;
             data.push({ range: `'${DATABASE_KKP_SHEET}'!K${row.rowNumber}`, values: [[item.status]] });
-            row.status = item.status;
         }
     }
     if (data.length === 0) return;
@@ -9412,8 +9456,19 @@ const kkpTulisBaris = (sheetId, row, values, mulai = 0) => ({
 });
 
 const driveFolderIdBuktiKkp = process.env.DRIVE_FOLDER_ID_BUKTI_KKP;
-// Same multer as Pembayaran BP: PDF only, same 10 MB cap
-const handleKkpUpload = runPembayaranBpUpload(uploadPembayaranBp.single("buktiTransaksi"));
+const uploadKkp = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: PEMBAYARAN_BP_MAX_FILE_MB * 1024 * 1024 },
+    fileFilter: (req, file, cb) => {
+        const tipe = file.mimetype === "application/octet-stream" ? mime.lookup(file.originalname) : file.mimetype;
+        if (tipe !== "application/pdf" && !/^image\/[a-z0-9][a-z0-9.+-]*$/i.test(tipe)) {
+            return cb(new Error("Berkas harus berformat PDF atau gambar."));
+        }
+        file.mimetype = tipe;
+        cb(null, true);
+    },
+});
+const handleKkpUpload = runPembayaranBpUpload(uploadKkp.single("buktiTransaksi"));
 
 // Named by the Kode and the moment, so two receipts on one Kode never collide and the
 // folder stays browsable. Returns null once it has already answered the request.
@@ -9425,22 +9480,40 @@ async function unggahBuktiKkp(req, res, kode) {
         return null;
     }
     if (!await requireGajiDriveReady(res, "Token Bukti Transaksi KKP")) return null;
-    const nama = `${safePart(kode) || "KKP"} ${getFormattedDate().fullDateTimeFormat.replace(/\D/g, "")}.pdf`;
+    const { mimetype } = req.file;
+    const ekstensi = mime.extension(mimetype) || /^image\/(?:[a-z0-9]+[.-])*([a-z0-9]+)(?:\+[a-z0-9]+)?$/i.exec(mimetype)?.[1];
+    const timestamp = getFormattedDate().fullDateTimeFormat.replace(/\D/g, "");
+    const nama = `${safePart(kode) || "KKP"} ${timestamp}${ekstensi ? `.${ekstensi}` : ""}`;
     return { nama, url: await uploadToDriveFolder(req.file, driveFolderIdBuktiKkp, nama) };
 }
 
-// Everything a write needs: the snapshot, its groups and the tab's sheetId.
-async function konteksKkp(req, res) {
-    const spreadsheetId = pembayaranBpSpreadsheet(req, res);
-    if (!spreadsheetId) return null;
+// Fetch both tabs together inside the write queue so a refresh uses current amounts
+// and cannot assign an SPM using stale KKP row positions.
+async function konteksKkp(req, spreadsheetId) {
     const sheetName = pembayaranBpSheetName(req);
-    const [baris, pembayaran] = await Promise.all([
-        bacaKkp(spreadsheetId),
-        cached(`rows|${spreadsheetId}|${sheetName}`,
-            () => readPembayaranBpRecords(spreadsheetId, sheetName), PEMBAYARAN_BP_SEARCH_TTL_MS),
-    ]);
-    return { spreadsheetId, baris, grup: kkpGrup(baris, kkpRingkasSpm(pembayaran)) };
+    const response = await withBackoff(() => sheets.spreadsheets.get({
+        spreadsheetId,
+        includeGridData: true,
+        ranges: [KKP_RANGE, `'${sheetName}'!${PEMBAYARAN_BP_RANGE}`],
+        fields: "sheets(properties(sheetId,title),data(rowData(values(formattedValue,hyperlink))))",
+    }));
+    const tabs = response.data.sheets || [];
+    const kkp = tabs.find(tab => tab.properties.title === DATABASE_KKP_SHEET);
+    const bp = tabs.find(tab => tab.properties.title === sheetName);
+    if (!kkp || !bp) throw new Error("Tab transaksi KKP atau Pembayaran BP tidak ditemukan.");
+    const baris = (kkp.data?.[0]?.rowData || [])
+        .map((row, index) => kkpToRecord(row.values, DATABASE_KKP_FIRST_ROW + index))
+        .filter(record => record.no !== "" || record.kode !== "" || record.namaPejalan !== "");
+    const pembayaran = pembayaranBpRecordsFromGrid(bp.data?.[0]?.rowData);
+    const ringkasSpm = kkpRingkasSpm(pembayaran);
+    return { sheetId: kkp.properties.sheetId, baris, pembayaran, ringkasSpm, grup: kkpGrup(baris, ringkasSpm) };
 }
+
+const antrikanTransaksiKkp = (handler) => (req, res) => {
+    const spreadsheetId = pembayaranBpSpreadsheet(req, res);
+    if (!spreadsheetId) return;
+    return queuePembayaranBpWrite(spreadsheetId, () => handler(req, res, spreadsheetId));
+};
 
 // A paid Kode is an SPM already settled, so nothing may be added to it or changed inside
 // it - the money is out and the sheet is the record of what it paid for.
@@ -9449,12 +9522,12 @@ function grupTerkunci(grup, kode) {
     return item?.lunas ? `Kode ${item.kode} sudah terbayarkan dan tidak dapat diubah.` : null;
 }
 
-app.get("/kkp/transaksi", async (req, res) => {
+app.get("/kkp/transaksi", antrikanTransaksiKkp(async (req, res, spreadsheetId) => {
     try {
-        const konteks = await konteksKkp(req, res);
-        if (!konteks) return;
-        const { spreadsheetId, baris, grup } = konteks;
-
+        res.set("Cache-Control", "no-store");
+        const konteks = await konteksKkp(req, spreadsheetId);
+        const { baris } = konteks;
+        const grup = await isiSpmOtomatisKkp(spreadsheetId, konteks);
         await selaraskanStatusKkp(spreadsheetId, grup);
 
         // A missing anggaran table must not take the register down with it; the form just
@@ -9492,13 +9565,11 @@ app.get("/kkp/transaksi", async (req, res) => {
         console.error("Error in GET /kkp/transaksi:", error);
         return res.status(500).json({ message: "Gagal memuat data transaksi KKP." });
     }
-});
+}));
 
-app.post("/kkp/transaksi", handleKkpUpload, async (req, res) => {
+app.post("/kkp/transaksi", handleKkpUpload, antrikanTransaksiKkp(async (req, res, spreadsheetId) => {
     try {
-        const konteks = await konteksKkp(req, res);
-        if (!konteks) return;
-        const { spreadsheetId, baris, grup } = konteks;
+        const { sheetId, baris, grup } = await konteksKkp(req, spreadsheetId);
 
         const diperiksa = periksaTransaksiKkp(req.body);
         if (diperiksa.message) return res.status(400).json({ message: diperiksa.message });
@@ -9520,50 +9591,41 @@ app.post("/kkp/transaksi", handleKkpUpload, async (req, res) => {
         const bukti = await unggahBuktiKkp(req, res, kode);
         if (!bukti) return;
 
-        const sheetId = await pembayaranBpSheetId(spreadsheetId, DATABASE_KKP_SHEET);
         const nomorSpm = grup.get(normalizeSatker(kode))?.nomorSpm || "";
+        const kolom = await readRange(sheets, spreadsheetId,
+            `'${DATABASE_KKP_SHEET}'!A${DATABASE_KKP_FIRST_ROW}:A`);
+        const nomor = (kolom.data.values || []).map(row => parseInt(row?.[0], 10))
+            .filter(Number.isInteger);
+        const row = DATABASE_KKP_FIRST_ROW + (kolom.data.values || []).length;
+        // max + 1, not count + 1: a deleted row leaves a gap rather than a duplicate
+        const no = nomor.length === 0 ? 1 : Math.max(...nomor) + 1;
 
-        const hasil = await queuePembayaranBpWrite(spreadsheetId, async () => {
-            // Read afresh inside the queue: two creates would otherwise pick the same row
-            const kolom = await readRange(sheets, spreadsheetId,
-                `'${DATABASE_KKP_SHEET}'!A${DATABASE_KKP_FIRST_ROW}:A`);
-            const nomor = (kolom.data.values || []).map(row => parseInt(row?.[0], 10))
-                .filter(Number.isInteger);
-            const row = DATABASE_KKP_FIRST_ROW + (kolom.data.values || []).length;
-            // max + 1, not count + 1: a deleted row leaves a gap rather than a duplicate
-            const no = nomor.length === 0 ? 1 : Math.max(...nomor) + 1;
-
-            const values = kkpBarisSel(nilai, {
-                no, timestamp: getFormattedDate().fullDateTimeFormat,
-                kode, status: KKP_BELUM, nomorSpm, bukti,
-            });
-            await withBackoff(() => sheets.spreadsheets.batchUpdate({
-                spreadsheetId,
-                requestBody: { requests: [kkpTulisBaris(sheetId, row, values)] },
-            }));
-            return { row, no };
+        const values = kkpBarisSel(nilai, {
+            no, timestamp: getFormattedDate().fullDateTimeFormat,
+            kode, status: KKP_BELUM, nomorSpm, bukti,
         });
-        forgetKkpRows(spreadsheetId);
+        await withBackoff(() => sheets.spreadsheets.batchUpdate({
+            spreadsheetId,
+            requestBody: { requests: [kkpTulisBaris(sheetId, row, values)] },
+        }));
 
         return res.status(201).json({
-            message: `Transaksi tersimpan dengan Kode ${kode}.`, kode, rowNumber: hasil.row, no: hasil.no,
+            message: `Transaksi tersimpan dengan Kode ${kode}.`, kode, rowNumber: row, no,
         });
     } catch (error) {
         console.error("Error in POST /kkp/transaksi:", error);
         return res.status(500).json({ message: "Gagal menyimpan transaksi KKP." });
     }
-});
+}));
 
-app.patch("/kkp/transaksi", handleKkpUpload, async (req, res) => {
+app.patch("/kkp/transaksi", handleKkpUpload, antrikanTransaksiKkp(async (req, res, spreadsheetId) => {
     try {
-        const konteks = await konteksKkp(req, res);
-        if (!konteks) return;
-        const { spreadsheetId, baris, grup } = konteks;
+        const { sheetId, baris, grup } = await konteksKkp(req, spreadsheetId);
 
         const rowNumber = parseInt(req.body?.rowNumber, 10);
         const lama = baris.find(row => row.rowNumber === rowNumber);
         if (!lama) return res.status(404).json({ message: "Data tidak ditemukan, muat ulang halaman." });
-        // The row number came from a snapshot that may be up to a minute old
+        // The row may have moved since the form was opened.
         if (trimmed(req.body?.expectedNo) && trimmed(req.body.expectedNo) !== lama.no) {
             return res.status(409).json({ message: "Data sudah berubah, muat ulang halaman." });
         }
@@ -9577,7 +9639,6 @@ app.patch("/kkp/transaksi", handleKkpUpload, async (req, res) => {
         const bukti = req.file ? await unggahBuktiKkp(req, res, lama.kode) : lama.buktiTransaksi;
         if (!bukti) return;
 
-        const sheetId = await pembayaranBpSheetId(spreadsheetId, DATABASE_KKP_SHEET);
         const values = kkpBarisSel(diperiksa.nilai, {
             no: 0, timestamp: lama.timestamp || getFormattedDate().fullDateTimeFormat,
             kode: lama.kode, status: lama.status || KKP_BELUM, nomorSpm: lama.nomorSpm, bukti,
@@ -9587,7 +9648,6 @@ app.patch("/kkp/transaksi", handleKkpUpload, async (req, res) => {
             spreadsheetId,
             requestBody: { requests: [kkpTulisBaris(sheetId, rowNumber, values, 1)] },
         }));
-        forgetKkpRows(spreadsheetId);
 
         // The old file is only ours to delete once the row no longer points at it
         if (req.file && lama.buktiTransaksi.url) {
@@ -9600,13 +9660,11 @@ app.patch("/kkp/transaksi", handleKkpUpload, async (req, res) => {
         console.error("Error in PATCH /kkp/transaksi:", error);
         return res.status(500).json({ message: "Gagal memperbarui transaksi KKP." });
     }
-});
+}));
 
-app.delete("/kkp/transaksi", async (req, res) => {
+app.delete("/kkp/transaksi", antrikanTransaksiKkp(async (req, res, spreadsheetId) => {
     try {
-        const konteks = await konteksKkp(req, res);
-        if (!konteks) return;
-        const { spreadsheetId, baris, grup } = konteks;
+        const { sheetId, baris, grup } = await konteksKkp(req, spreadsheetId);
 
         const rowNumber = parseInt(req.query.rowNumber, 10);
         const lama = baris.find(row => row.rowNumber === rowNumber);
@@ -9617,16 +9675,14 @@ app.delete("/kkp/transaksi", async (req, res) => {
         const terkunci = grupTerkunci(grup, lama.kode);
         if (terkunci) return res.status(409).json({ message: terkunci });
 
-        const sheetId = await pembayaranBpSheetId(spreadsheetId, DATABASE_KKP_SHEET);
         // Removed rather than blanked, so the tab holds no hole for a later read to trip on.
         // No is a literal we wrote, so the rows below keep the numbers they already have.
-        await queuePembayaranBpWrite(spreadsheetId, () => withBackoff(() => sheets.spreadsheets.batchUpdate({
+        await withBackoff(() => sheets.spreadsheets.batchUpdate({
             spreadsheetId,
             requestBody: { requests: [{ deleteDimension: {
                 range: { sheetId, dimension: "ROWS", startIndex: rowNumber - 1, endIndex: rowNumber },
             }}]},
-        })));
-        forgetKkpRows(spreadsheetId);
+        }));
 
         // After the row is gone, so a failed delete keeps the berkas too
         await deleteOwnedDriveFiles([lama.buktiTransaksi.url], driveFolderIdBuktiKkp);
@@ -9636,15 +9692,13 @@ app.delete("/kkp/transaksi", async (req, res) => {
         console.error("Error in DELETE /kkp/transaksi:", error);
         return res.status(500).json({ message: "Gagal menghapus transaksi KKP." });
     }
-});
+}));
 
 // One Kode is one SPM, so the number is given to the whole group at once rather than typed
 // per row - which is also what lets the status derive itself from the payment sheet.
-app.post("/kkp/transaksi/spm", async (req, res) => {
+app.post("/kkp/transaksi/spm", antrikanTransaksiKkp(async (req, res, spreadsheetId) => {
     try {
-        const konteks = await konteksKkp(req, res);
-        if (!konteks) return;
-        const { spreadsheetId, grup } = konteks;
+        const { grup } = await konteksKkp(req, spreadsheetId);
 
         const item = grup.get(normalizeSatker(req.body?.kode));
         if (!item || !item.kode) return res.status(404).json({ message: "Kode tidak dikenal." });
@@ -9658,7 +9712,6 @@ app.post("/kkp/transaksi/spm", async (req, res) => {
         await writeRanges(sheets, spreadsheetId, item.baris.map(row => ({
             range: `'${DATABASE_KKP_SHEET}'!L${row.rowNumber}`, values: [[nomorSpm]],
         })));
-        forgetKkpRows(spreadsheetId);
 
         return res.status(200).json({
             message: `Nomor SPM ${nomorSpm} diterapkan pada ${item.baris.length} transaksi Kode ${item.kode}.`,
@@ -9667,7 +9720,7 @@ app.post("/kkp/transaksi/spm", async (req, res) => {
         console.error("Error in POST /kkp/transaksi/spm:", error);
         return res.status(500).json({ message: "Gagal menyimpan Nomor SPM." });
     }
-});
+}));
 
 // --- Layanan Gaji: surat elektronik --------------------------------------------------
 // Sent through the Gaji OAuth account, the same identity that owns the Drive folder, so the

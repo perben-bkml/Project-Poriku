@@ -2537,6 +2537,15 @@ textarea.fg-input {
 }
 
 /* --- Kelola KKP: transaksi --- */
+.bar-cari.kkp-filter-kode {
+    margin: 0 30px 16px;
+}
+
+.kkp-filter-kode .type-btn {
+    box-sizing: border-box;
+    max-width: 100%;
+}
+
 /* The register reads as groups, not rows: a Kode band announces one SPM and its transaksi
    sit under it. Colour on the band and the chip is the unit kerja; whether it is settled is
    said in words on .kkp-status, because status must never have to be inferred from a hue. */

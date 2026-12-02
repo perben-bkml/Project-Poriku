@@ -103,14 +103,18 @@ export default function KkpTransaksiForm({data, record, onSelesai, onBatal}) {
     function handleFileChange(event) {
         const picked = event.target.files[0];
         if (!picked) { setBerkas(null); return; }
-        if (picked.type !== "application/pdf") {
-            setPesan("Berkas harus berformat PDF.");
-            event.target.value = "";
-            return;
+        let kesalahan;
+        // A device may send an unrecognized file type, which the server checks by extension.
+        if (picked.type && picked.type !== "application/octet-stream" &&
+            picked.type !== "application/pdf" && !picked.type.startsWith("image/")) {
+            kesalahan = "Berkas harus berformat PDF atau gambar.";
+        } else if (picked.size > MAX_FILE_MB * 1024 * 1024) {
+            kesalahan = `Ukuran berkas melebihi ${MAX_FILE_MB} MB.`;
         }
-        if (picked.size > MAX_FILE_MB * 1024 * 1024) {
-            setPesan(`Ukuran berkas melebihi ${MAX_FILE_MB} MB.`);
-            event.target.value = "";
+        if (kesalahan) {
+            lupakanBerkas();
+            simpanDraf(formData, "");
+            setPesan(kesalahan);
             return;
         }
         setPesan("");
@@ -294,8 +298,8 @@ export default function KkpTransaksiForm({data, record, onSelesai, onBatal}) {
                     </div>
 
                     <div className="bp-field bp-field-file">
-                        <label htmlFor="buktiTransaksi">Bukti Transaksi (PDF, maks. {MAX_FILE_MB} MB)</label>
-                        <input type="file" id="buktiTransaksi" name="buktiTransaksi" accept="application/pdf"
+                        <label htmlFor="buktiTransaksi">Bukti Transaksi (PDF atau gambar, maks. {MAX_FILE_MB} MB)</label>
+                        <input type="file" id="buktiTransaksi" name="buktiTransaksi" accept="application/pdf,image/*,.heic,.heif"
                                ref={berkasRef} onChange={handleFileChange}/>
                         {isEdit && <span className="dokumen-gaji-file-current">
                             Saat ini: {record.buktiTransaksi?.url

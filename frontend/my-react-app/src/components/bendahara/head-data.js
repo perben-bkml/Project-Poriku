@@ -450,7 +450,7 @@ const kalkulatorKeterangan = "Setiap baris dihitung sendiri, jadi satu perjalana
 // The transaksi register on the 'Database KKP' tab. Twins of KKP_TRANSAKSI_VIA, KKP_BELUM
 // and KKP_SUDAH in server.js - the create route refuses a Transaksi Via not on this list.
 const kkpTransaksiVia = ["Traveloka", "Tiket.com", "Payment Link", "EDC", "Shopee",
-    "Tokopedia", "Gojek/Grab", "KAI Access"];
+    "Tokopedia", "Gojek/Grab", "KAI Access", "Pembelian Lisensi"];
 
 const kkpStatusBelum = "Belum Terbayarkan";
 const kkpStatusSudah = "Sudah Terbayarkan";

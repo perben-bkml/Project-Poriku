@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from "react";
+import {useEffect, useState} from "react";
 import apiClient from "../../lib/apiClient";
 //Import components
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
@@ -17,6 +17,7 @@ export default function AksiDrpp(props) {
     const [isLoading, setIsLoading] = useState(false)
     const [isTableLoading, setIsTableLoading] = useState(false)
     const [isPopup, setIsPopup] = useState(false)
+    const [saveError, setSaveError] = useState("");
     const [tableData, setTableData] = useState([])
     const [pajakStatus, setPajakStatus] = useState({
         pungutan: '',
@@ -28,6 +29,8 @@ export default function AksiDrpp(props) {
     const [onlyPajak, setOnlyPajak] = useState(false);
     // Local so Bersihkan can drop the marks without clearing the search the admin goes back to
     const [sorotAktif, setSorotAktif] = useState(props.sorot || null);
+    const hasProblem = [pajakStatus.pungutan, pajakStatus.setoran]
+        .some(status => status.trim().toLowerCase() === "ada masalah");
 
     //Setting Tablekelola data
     const drppData = [
@@ -87,7 +90,8 @@ export default function AksiDrpp(props) {
     //Handle Select Option colors
     function selectOptionBackgroundColor(select) {
         const selectedOption = select.options[select.selectedIndex];
-        const findColor = options.find(data => data.label === selectedOption.value)
+        const findColor = options.find(data => data.value === selectedOption?.value)
+        if (!findColor) return;
         select.style.backgroundColor = findColor.color;
         select.style.color= findColor.textcolor;
     }
@@ -153,7 +157,10 @@ export default function AksiDrpp(props) {
 
     //Handle submit button
     async function handleSubmit(){
-        let numbers = { data: props.fulldata[0], spm: props.fulldata[5] };
+        const numbers = {
+            data: props.fulldata[0],
+            identity: JSON.stringify([1, 3, 4].map(index => String(props.fulldata[index] ?? "").trim())),
+        };
         const processedColoredRow = Array.from({ length: coloredRow.length }, (_, i) =>
             coloredRow[i] && coloredRow[i].length > 0 ? coloredRow[i] : [""]
         );
@@ -164,25 +171,28 @@ export default function AksiDrpp(props) {
             colorData
         }
         try {
-            handlePopup()
+            setIsPopup(false);
+            setSaveError("");
             setIsLoading(true)
             const response = await apiClient.post('/bendahara/aksi-drpp', sendData)
             if (response.status === 200) {
-                setIsLoading(false)
                 props.changeComponent("monitoring-drpp")
             }
         } catch (error) {
-            console.log("Failed updating data.", error)
+            setSaveError(error.response?.data?.message || "Gagal menyimpan status pajak. Silakan coba lagi.");
+        } finally {
+            setIsLoading(false);
         }
     }
 
-    //Handle Popup
-    function handlePopup() {
-        if (!isPopup) {
-            setIsPopup(true);
-        } else {
-            setIsPopup(false);
+    function confirmSave() {
+        if (hasProblem && !pajakStatus.catatan.trim()) {
+            setSaveError("Isi Catatan Pemeriksaan sebelum menyimpan masalah pajak.");
+            document.getElementById("catatan")?.focus();
+            return;
         }
+        setSaveError("");
+        setIsPopup(true);
     }
 
 
@@ -211,13 +221,16 @@ export default function AksiDrpp(props) {
                             <option key={index} style={{backgroundColor: data.color, color: data.textcolor}} value={data.value}>{data.label}</option>
                         ))}
                     </select>
-                    <label htmlFor="catatan">Catatan</label>
+                    <label htmlFor="catatan">Catatan Pemeriksaan</label>
                     {/* Controlled: with defaultValue the DOM held the value and an
                         erased field could fall out of sync with state */}
-                    <textarea id="catatan" className="type-btn span-row" name="catatan" value={pajakStatus.catatan} onChange={e => handleInputChange(e.target)}/>
+                    <textarea id="catatan" className="type-btn span-row" name="catatan" required={hasProblem}
+                              placeholder={hasProblem ? "Jelaskan masalah dan tindakan yang perlu dilakukan Satker." : undefined}
+                              value={pajakStatus.catatan} onChange={e => handleInputChange(e.target)} />
                 </div>
+                {saveError && <p role="alert">{saveError}</p>}
                 <div className='form-submit'>
-                    <SubmitButton value='Simpan' name="submit-all" onClick={handlePopup} />
+                    <SubmitButton value='Simpan' name="submit-all" onClick={confirmSave} />
 
                 </div>
             </div>
@@ -246,13 +259,14 @@ export default function AksiDrpp(props) {
                     <SubmitButton value='Kembali' name="submit-all" onClick={() => props.changeComponent('monitoring-drpp')} />
                 </div>
             </div>
-            {isPopup && (<Popup whenClick={handleSubmit} cancel={handlePopup} type="submit"/>)}
+            {isPopup && (<Popup whenClick={handleSubmit} cancel={() => setIsPopup(false)} type="submit"/>)}
             {isLoading && <LoadingScreen />}
         </div>
     )
 }
 
-// Only the prop this screen's highlight feature added; the rest predate it
 AksiDrpp.propTypes = {
+    fulldata: PropTypes.array.isRequired,
+    changeComponent: PropTypes.func.isRequired,
     sorot: PropTypes.shape({ field: PropTypes.string, term: PropTypes.string }),
 };

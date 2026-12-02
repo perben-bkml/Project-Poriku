@@ -8,6 +8,7 @@ import { rowsPerPageOptions, monthNames, jenisPengajuan, subjenisPengajuan, form
 import { userSatkerNames } from "../verifikasi/head-data.js";
 import { AuthContext } from "../../lib/AuthContext";
 import PropTypes from "prop-types";
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Stack, Typography } from "@mui/material";
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_LIMIT = 15;
@@ -63,7 +64,8 @@ const NO_COLUMN = [];
 const TABS = [
     { kategori: "gup", label: "GUP/PTUP" },
     { kategori: "ls", label: "LS (Langsung)" },
-    { kategori: "perbaikan-pjk", label: "Perlu Perbaikan PJK" },
+    { kategori: "perbaikan-pjk", label: "Perlu Perbaikan PJK", countField: "jumlahPerluPerbaikanPjk" },
+    { kategori: "pajak-bermasalah", label: "Pajak Bermasalah", countField: "jumlahPajakBermasalah" },
 ];
 
 // Canonical 'Write Antrian' indices. 20+ are appended server-side past ANTRIAN_ROW_WIDTH,
@@ -97,6 +99,7 @@ function toTableRow(data, pending, lastPage, readOnly) {
         kelengkapan: data[26],
         deadlinePerbaikan: data[31],
         statusPerbaikan: data[32] === true ? PJK_OVERDUE_STATUS : pjkRepairStatusLabel(data[30]),
+        masalahPajakDrpp: data[33] || [],
         isGup,
         bupot: isGup ? data[19] : "",
         pjk: data[21] || (isGup ? "" : data[19]),
@@ -129,6 +132,8 @@ function DaftarPengajuan(props){
     const [currentPage, setCurrentPage] = useState(props.userPagination || 1);
     const [rowsPerPage, setRowsPerPage] = useState(rowsPerPageOptions[0]);
     const [totalPages, setTotalPages] = useState(0);
+    const [issueCounts, setIssueCounts] = useState({});
+    const [pajakDetailKey, setPajakDetailKey] = useState(null);
     const [filterSelect, setFilterSelect] = useState("")
     const [cariInput, setCariInput] = useState("")
     const [cariNomor, setCariNomor] = useState("")
@@ -146,6 +151,7 @@ function DaftarPengajuan(props){
     const [isAlert, setIsAlert] = useState(false);
     const [alertMessage, setAlertMessage] = useState({ message: "", severity: "" });
     const alertTimer = useRef(null);
+    const listRequest = useRef(null);
     // Lives as long as the screen does, so it cannot go stale across a menu switch
     const cacheRef = useRef(new Map());
 
@@ -165,8 +171,11 @@ function DaftarPengajuan(props){
     // Admins see every satker, so only they have anything to narrow. A "user" is already
     // pinned to its own unit kerja by the route.
     const bisaFilterUnit = String(user?.role ?? "").includes("admin");
-    const jenisOptions = jenisPengajuan.filter(item =>
-        kategori === "perbaikan-pjk" || (item.value.startsWith("ls-") ? "ls" : "gup") === kategori);
+    const isPajakTab = kategori === "pajak-bermasalah";
+    const jenisOptions = jenisPengajuan.filter(item => {
+        if (isPajakTab) return ["gup", "ptup"].includes(item.value);
+        return kategori === "perbaikan-pjk" || (item.value.startsWith("ls-") ? "ls" : "gup") === kategori;
+    });
     const subjenisOptions = subjenisPengajuan[jenis] || [];
 
     function cariSubmit(event) {
@@ -193,14 +202,15 @@ function DaftarPengajuan(props){
         setAntrianData(result.data);
         setPending(new Set(result.pending));
         setTotalPages(result.totalPages);
+        setIssueCounts(result.issueCounts ?? {});
     }, []);
 
     // One loader for both sources: a date filter has to survive a page or rows-per-page
     // change, so the endpoint is picked here rather than at the input.
     // quiet skips the blank-and-spinner, for refreshes that only resync a list already on screen.
-    // Every view is served from cache first and revalidated behind it, so switching back to a
-    // tab or page costs no Sheets read - the route re-reads both antrian sheets on every call.
-    const fetchAntrianData = useCallback(async (page, { quiet = false } = {}) => {
+    // Cached pages render immediately while the current request revalidates them.
+    const fetchAntrianData = useCallback(async (page, { quiet = false, signal } = {}) => {
+        if (signal?.aborted) return;
         const key = `${kategori}|${page}|${rowsPerPage}|${datePrefix}|${cariNomor}|${unitKerja}|${jenis}|${subjenis}`;
         // A quiet refresh only ever follows a change, and a delete shifts rows across pages
         if (quiet) cacheRef.current.clear();
@@ -212,20 +222,26 @@ function DaftarPengajuan(props){
             setIsLoading(true);
         }
 
-        const params = { page, limit: rowsPerPage, username: user.name, kategori, cariNomor, unitKerja, jenis, subjenis };
+        const params = { page, limit: rowsPerPage, username: user.name, kategori, cariNomor, unitKerja, jenis, subjenis, pajakDrpp: true };
         try {
             const { data } = datePrefix
-                ? await apiClient.get('/bendahara/filter-date', { params: { ...params, datePrefix } })
-                : await apiClient.get('/bendahara/antrian', { params });
+                ? await apiClient.get('/bendahara/filter-date', { params: { ...params, datePrefix }, signal })
+                : await apiClient.get('/bendahara/antrian', { params, signal });
+            if (signal?.aborted) return;
             const result = {
                 data: data.data || [],
                 pending: (data.pending || []).map(String),
                 // The filter route counts pages itself; the plain list reports total rows
                 totalPages: data.totalPages ?? Math.ceil((data.realAllAntrianRows || 0) / rowsPerPage),
+                issueCounts: {
+                    jumlahPerluPerbaikanPjk: data.jumlahPerluPerbaikanPjk,
+                    jumlahPajakBermasalah: data.jumlahPajakBermasalah,
+                },
             };
             cacheRef.current.set(key, result);
             applyResult(result);
         } catch (error) {
+            if (signal?.aborted) return;
             cacheRef.current.delete(key);
             // 404 on the filter route means nothing matched that date, not a failed request
             const notFound = error.response?.status === 404;
@@ -241,37 +257,50 @@ function DaftarPengajuan(props){
                 }
             }
         } finally {
-            setIsLoading(false); // otherwise a failed fetch leaves the spinner up for good
+            if (!signal?.aborted) setIsLoading(false);
         }
     }, [datePrefix, rowsPerPage, kategori, user.name, cariNomor, unitKerja, jenis, subjenis, showAlert, applyResult]);
 
     useEffect(() => {
-        fetchAntrianData(currentPage);
+        const controller = new AbortController();
+        listRequest.current = controller;
+        fetchAntrianData(currentPage, { signal: controller.signal });
+        return () => controller.abort();
     }, [currentPage, fetchAntrianData]);
 
     useEffect(() => {
         if (!pending.size) return;
         let attempts = 0;
+        const controller = new AbortController();
         const timer = setInterval(async () => {
             if (++attempts > POLL_LIMIT) return clearInterval(timer);
             try {
                 const { data } = await apiClient.get('/verifikasi/hasil-verif/pending');
                 const stillPending = new Set((data.pending || []).map(String));
-                if ([...pending].some(id => !stillPending.has(id))) fetchAntrianData(currentPage, { quiet: true });
+                if (!controller.signal.aborted && [...pending].some(id => !stillPending.has(id))) {
+                    fetchAntrianData(currentPage, { quiet: true, signal: controller.signal });
+                }
             } catch { /* keep waiting */ }
         }, POLL_INTERVAL_MS);
-        return () => clearInterval(timer);
+        return () => {
+            clearInterval(timer);
+            controller.abort();
+        };
     }, [pending, currentPage, fetchAntrianData]);
 
     const rows = useMemo(
         () => antrianData.map(data => toTableRow(data, pending, currentPage, isAdmin)),
         [antrianData, pending, currentPage, isAdmin]
     );
+    const pajakDetail = rows.find(row => row.key === pajakDetailKey && row.masalahPajakDrpp.length > 0);
+    const openPajakDetail = useCallback(row => setPajakDetailKey(row.key), []);
+    const closePajakDetail = () => setPajakDetailKey(null);
 
     // Handling Pagination Change
     const handlePaginationChange = useCallback((event, value) => setCurrentPage(value), []);
 
     const selectTab = useCallback((value) => {
+        setPajakDetailKey(null);
         setKategori(value);
         setJenis("");
         setSubjenis("");
@@ -300,6 +329,7 @@ function DaftarPengajuan(props){
         // Closing delete popup
         setIsDelPopup(false);
         const removed = delData;
+        const signal = listRequest.current?.signal;
 
         // Drop the row on the spot so the list reacts immediately, then let the request and
         // the resync happen behind it. Blanking the whole list and waiting made a delete feel
@@ -318,11 +348,11 @@ function DaftarPengajuan(props){
                     ? showAlert(response.data.message, "warning")
                     : showAlert("Pengajuan berhasil dihapus.", "success");
             }
-            fetchAntrianData(currentPage, { quiet: true });
+            fetchAntrianData(currentPage, { quiet: true, signal });
         } catch (error) {
             console.log("Failed to send data.", error)
             showAlert("Pengajuan gagal dihapus.", "error");
-            fetchAntrianData(currentPage, { quiet: true }); // puts the row back
+            fetchAntrianData(currentPage, { quiet: true, signal }); // puts the row back
         }
     }
 
@@ -375,10 +405,10 @@ function DaftarPengajuan(props){
                 </div>
                 <form className="bar-cari" onSubmit={cariSubmit}>
                     <label htmlFor="cari-nomor">
-                        Cari {kategori === "perbaikan-pjk" ? "Nomor SPM / SPP" : kategori === "gup" ? "Nomor SPM" : "Nomor SPP"}
+                        Cari {kategori === "perbaikan-pjk" ? "Nomor SPM / SPP" : kategori === "gup" || isPajakTab ? "Nomor SPM" : "Nomor SPP"}
                     </label>
                     <input id="cari-nomor" className="type-btn bar-cari-nomor" type="text" inputMode="numeric"
-                           value={cariInput} placeholder={kategori === "gup" ? "mis. 00123" : "mis. 00041"}
+                           value={cariInput} placeholder={kategori === "gup" || isPajakTab ? "mis. 00123" : "mis. 00041"}
                            onChange={event => setCariInput(event.target.value)} />
                     {bisaFilterUnit &&
                         <>
@@ -414,19 +444,24 @@ function DaftarPengajuan(props){
             </div>
             <div>
             <div className="dp-tabs" role="tablist">
-                {TABS.map(tab => (
-                    <button key={tab.kategori} type="button" role="tab" aria-selected={tab.kategori === kategori}
-                        onClick={() => selectTab(tab.kategori)}
-                        className={`kelola-tab${tab.kategori === kategori ? " kelola-tab-active" : ""}`}>
-                        {tab.label}
-                    </button>
-                ))}
+                {TABS.map(tab => {
+                    const isActive = tab.kategori === kategori;
+                    const count = issueCounts[tab.countField];
+                    return (
+                        <button key={tab.kategori} type="button" role="tab" aria-selected={isActive}
+                            onClick={() => selectTab(tab.kategori)}
+                            className={`kelola-tab${isActive ? " kelola-tab-active" : ""}${count > 0 ? " kelola-tab-alert" : ""}`}>
+                            <span className="kelola-tab-label">{tab.label}</span>
+                            {tab.countField && <span className="kelola-tab-count">{count ?? "-"}</span>}
+                        </button>
+                    );
+                })}
             </div>
             <TableDaftarPengajuan
                 rows={rows}
                 summaryColumns={kategori === "perbaikan-pjk" ? CORRECTION_COLUMNS : undefined}
                 jenisColumns={isAdmin ? UNIT_KERJA_COLUMN : NO_COLUMN}
-                extraColumns={EXTRA_COLUMNS[kategori]}
+                extraColumns={EXTRA_COLUMNS[isPajakTab ? "gup" : kategori]}
                 hiddenDetail={HIDDEN_DETAIL[kategori]}
                 loading={isLoading}
                 page={currentPage}
@@ -436,10 +471,34 @@ function DaftarPengajuan(props){
                 onPageChange={handlePaginationChange}
                 onRowsPerPageChange={handleRowsPerPageChange}
                 onView={openDetail}
+                onViewPajak={openPajakDetail}
+                emptyMessage={isPajakTab ? "Tidak ada pengajuan dengan masalah pajak untuk filter ini." : undefined}
                 onEdit={openEdit}
                 onDelete={askDelete}
             />
             </div>
+            <Dialog open={Boolean(pajakDetail)} onClose={closePajakDetail} fullWidth maxWidth="sm"
+                    aria-labelledby="daftar-masalah-pajak-title">
+                <DialogTitle id="daftar-masalah-pajak-title">Masalah Pajak Pengajuan {pajakDetail?.id}</DialogTitle>
+                <DialogContent dividers>
+                    <Stack spacing={2} divider={<Divider flexItem />}>
+                        {pajakDetail?.masalahPajakDrpp.map((issue, index) => (
+                            <div key={`${issue.no}-${issue.drpp}-${index}`}>
+                                <Typography component="h3" variant="subtitle1" fontWeight={700}>
+                                    {issue.drpp ? `DRPP ${issue.drpp}` : `Baris Monitoring DRPP ${issue.no}`}
+                                </Typography>
+                                <Typography variant="body2">Pungut Pajak · {issue.pungutan || "—"}</Typography>
+                                <Typography variant="body2">Setor Pajak · {issue.setoran || "—"}</Typography>
+                                <Typography variant="body2" fontWeight={700} sx={{ mt: 1 }}>Catatan Pemeriksaan</Typography>
+                                <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                    {issue.catatan || "Catatan pemeriksaan belum tersedia."}
+                                </Typography>
+                            </div>
+                        ))}
+                    </Stack>
+                </DialogContent>
+                <DialogActions><Button onClick={closePajakDetail}>Tutup</Button></DialogActions>
+            </Dialog>
             {isDelPopup && <Popup type="delete" whenCancel={closeDelPopup} whenDel={handleDelPengajuan}/>}
         </div>
         </>

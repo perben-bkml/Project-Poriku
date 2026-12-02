@@ -1202,11 +1202,20 @@ DaftarBerkas.propTypes = {
     pending: PropTypes.bool,
 };
 
-const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, hiddenDetail, onView, onEdit, onDelete }) {
+const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, hiddenDetail, onView, onViewPajak, onEdit, onDelete }) {
     const [open, setOpen] = useState(false);
     const status = daftarStatusStyle(row.status);
     const promoted = [...jenisColumns, ...extraColumns].map(column => column.field);
     const span = DAFTAR_FIXED_COLUMNS + jenisColumns.length + extraColumns.length;
+    const taxStatus = daftarStatusStyle("Ada Masalah");
+    const taxWarning = row.masalahPajakDrpp?.length > 0 && (
+        <div className="dp-tax-warning">
+            <span className="dp-status" style={{ backgroundColor: taxStatus.bg, color: taxStatus.fg }}>Pajak Bermasalah</span>
+            <Button size="small" onClick={() => onViewPajak(row)} sx={{ textTransform: "none", alignSelf: "start" }}>
+                Lihat Masalah Pajak
+            </Button>
+        </div>
+    );
 
     return (
         <Fragment>
@@ -1219,6 +1228,7 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                                 color: daftarStatusStyle(row[column.field]).fg,
                             }}>{dash(row[column.field])}</span>
                             : dash(row[column.field])}
+                        {column.field === "statusPerbaikan" && taxWarning}
                     </td>
                 )) : <>
                 <td className="dp-cell-toggle">
@@ -1237,6 +1247,7 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                 <td>
                     <span className="dp-status" style={{ backgroundColor: status.bg, color: status.fg }}>{dash(row.status)}</span>
                     {row.hasilVerifPending && <span className="dp-status-note">Hasil verif. dibuat…</span>}
+                    {taxWarning}
                 </td>
                 </>}
                 <td>
@@ -1302,13 +1313,14 @@ DaftarRow.propTypes = {
     hiddenDetail: PropTypes.array.isRequired,
     summaryColumns: PropTypes.array,
     onView: PropTypes.func.isRequired,
+    onViewPajak: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,
 };
 
 export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerPage, rowsPerPageOptions,
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
-                                       onRowsPerPageChange, onView, onEdit, onDelete }) {
+                                       onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, emptyMessage = "Belum ada pengajuan." }) {
     const span = summaryColumns ? summaryColumns.length + 1 : DAFTAR_FIXED_COLUMNS + jenisColumns.length + extraColumns.length;
     return (
         <div className="dp-table-card">
@@ -1346,11 +1358,11 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                         {loading
                             ? <tr><td colSpan={span} className="dp-placeholder"><LoadingAnimate size="46px" /></td></tr>
                             : rows.length === 0
-                                ? <tr><td colSpan={span} className="dp-placeholder dp-empty">Belum ada pengajuan.</td></tr>
+                                ? <tr><td colSpan={span} className="dp-placeholder dp-empty">{emptyMessage}</td></tr>
                                 : rows.map(row => (
                                     <DaftarRow key={row.key} row={row} jenisColumns={jenisColumns} extraColumns={extraColumns}
                                         summaryColumns={summaryColumns}
-                                        hiddenDetail={hiddenDetail} onView={onView} onEdit={onEdit} onDelete={onDelete} />
+                                        hiddenDetail={hiddenDetail} onView={onView} onViewPajak={onViewPajak} onEdit={onEdit} onDelete={onDelete} />
                                 ))}
                     </tbody>
                 </table>
@@ -1375,8 +1387,10 @@ TableDaftarPengajuan.propTypes = {
     onPageChange: PropTypes.func.isRequired,
     onRowsPerPageChange: PropTypes.func.isRequired,
     onView: PropTypes.func.isRequired,
+    onViewPajak: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,
+    emptyMessage: PropTypes.string,
 };
 
 // Layanan-Gaji.jsx - permintaan dokumen gaji. Built on the Daftar Pengajuan shell rather

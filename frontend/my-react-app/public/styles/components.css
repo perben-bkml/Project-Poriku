@@ -598,6 +598,13 @@
     color: var(--theme-ink-8a6100, #8A6100);
 }
 
+.dp-tax-warning {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: 6px;
+}
+
 .pjk-repair-summary {
     margin: 16px 24px;
 }

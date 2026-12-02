@@ -1110,8 +1110,8 @@ const forgetSisaGup = (spreadsheetId) => pembayaranBpCache.delete(`sisa-gup|${sp
 // An admin may close the month early - past the batas the grid grays the dates out and
 // says no GUP may be submitted there. Kept in Postgres so neither reading nor writing it
 // spends a Sheets call, one row per month so a year change cannot read the wrong batas.
-const UNDEFINED_TABLE = "42P01"; // migration 004 not applied yet
-const isBulan = (value) => /^\d{4}-\d{2}$/.test(value || "");
+const UNDEFINED_TABLE = "42P01";
+const isBulan = value => typeof value === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
 
 async function readBatasGup(month) {
     try {
@@ -1124,15 +1124,63 @@ async function readBatasGup(month) {
     }
 }
 
+async function readBatasAkhirTahunGup(year) {
+    const tahun = Number(year);
+    if (!Number.isInteger(tahun) || tahun < 1000 || tahun > 9999) return "";
+    try {
+        const [row] = await sql`
+            SELECT to_char(tanggal, 'YYYY-MM-DD') AS tanggal FROM gup_batas_akhir_tahun WHERE tahun = ${tahun}`;
+        return row?.tanggal || "";
+    } catch (error) {
+        if (error.code === UNDEFINED_TABLE) return "";
+        throw error;
+    }
+}
+
+async function gupYearEndDateError(req, requestedDate, previousDate = "") {
+    if (!trimmed(requestedDate) || trimmed(requestedDate) === trimmed(previousDate)) return "";
+    const date = periodDate(toIsoDate(requestedDate));
+    if (date && date === toIsoDate(previousDate)) return "";
+    const batas = await readBatasAkhirTahunGup(getRequestYear(req));
+    if (!batas) return "";
+    if (!date) return "Tanggal GUP tidak valid.";
+    return date > batas ? `Tanggal GUP melewati batas akhir tahun (${batas}).` : "";
+}
+
+async function saveBatasGup(db, month, tanggal, viewer) {
+    if (!tanggal) {
+        await db`DELETE FROM gup_batas_tanggal WHERE bulan = ${month}`;
+        return;
+    }
+    await db`
+        INSERT INTO gup_batas_tanggal (bulan, tanggal, diubah_oleh, updated_at)
+        VALUES (${month}, ${tanggal}, ${viewer}, NOW())
+        ON CONFLICT (bulan) DO UPDATE
+        SET tanggal = EXCLUDED.tanggal, diubah_oleh = EXCLUDED.diubah_oleh, updated_at = NOW()`;
+}
+
+async function saveBatasAkhirTahunGup(db, year, tanggal, viewer) {
+    if (!tanggal) {
+        await db`DELETE FROM gup_batas_akhir_tahun WHERE tahun = ${year}`;
+        return;
+    }
+    await db`
+        INSERT INTO gup_batas_akhir_tahun (tahun, tanggal, diubah_oleh, updated_at)
+        VALUES (${year}, ${tanggal}, ${viewer}, NOW())
+        ON CONFLICT (tahun) DO UPDATE
+        SET tanggal = EXCLUDED.tanggal, diubah_oleh = EXCLUDED.diubah_oleh, updated_at = NOW()`;
+}
+
 app.get("/bendahara/sisa-gup", async (req, res) => {
     try {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
         const month = isBulan(req.query.month) ? req.query.month : getFormattedDate().fullDateFormat.slice(0, 7);
 
         // Deliberately outside the cache: an admin closing the month must take effect at once
-        const [{ rows, nominalTidakValid }, batas] = await Promise.all([
+        const [{ rows, nominalTidakValid }, batas, batasAkhirTahun] = await Promise.all([
             cached(`sisa-gup|${spreadsheetId}`, () => readGupSlotRows(spreadsheetId), SISA_GUP_TTL_MS),
             readBatasGup(month),
+            readBatasAkhirTahunGup(month.slice(0, 4)),
         ]);
 
         // The whole month ships at once so picking a date on the grid costs no round trip
@@ -1154,6 +1202,7 @@ app.get("/bendahara/sisa-gup", async (req, res) => {
         return res.status(200).json({
             limit: GUP_DAILY_LIMIT, month, days,
             batasTanggal: batas?.tanggal || "",
+            batasAkhirTahun,
             diabaikan: { tanpaTanggal, akhirPekan, nominalTidakValid },
         });
     } catch (error) {
@@ -1165,37 +1214,51 @@ app.get("/bendahara/sisa-gup", async (req, res) => {
 app.get("/bendahara/batas-gup", async (req, res) => {
     try {
         const month = isBulan(req.query.month) ? req.query.month : getFormattedDate().fullDateFormat.slice(0, 7);
-        const batas = await readBatasGup(month);
-        return res.status(200).json({ month, tanggal: batas?.tanggal || "", diubahOleh: batas?.diubahOleh || "", updatedAt: batas?.updatedAt || null });
+        const [batas, batasAkhirTahun] = await Promise.all([
+            readBatasGup(month),
+            readBatasAkhirTahunGup(month.slice(0, 4)),
+        ]);
+        return res.status(200).json({
+            month, tanggal: batas?.tanggal || "", batasAkhirTahun,
+            diubahOleh: batas?.diubahOleh || "", updatedAt: batas?.updatedAt || null,
+        });
     } catch (error) {
         console.error("Error in GET /bendahara/batas-gup:", error);
         return res.status(500).json({ message: "Gagal memuat batas tanggal GUP." });
     }
 });
 
-// An empty tanggal clears the batas rather than storing a blank one
+// Omitted fields leave that setting alone. An empty date clears the corresponding limit.
 app.put("/bendahara/batas-gup", async (req, res) => {
     try {
-        const { month, tanggal } = req.body || {};
+        const { month, tanggal, batasAkhirTahun } = req.body || {};
         if (!isBulan(month)) return res.status(400).json({ message: "Bulan tidak valid." });
-        const iso = String(tanggal ?? "").trim();
-        if (iso && !iso.startsWith(`${month}-`)) {
+        const updateBulan = tanggal !== undefined;
+        const updateTahun = batasAkhirTahun !== undefined;
+        if (!updateBulan && !updateTahun) return res.status(400).json({ message: "Pilih batas GUP yang akan disimpan." });
+        const year = month.slice(0, 4);
+        const monthly = trimmed(tanggal);
+        const annual = trimmed(batasAkhirTahun);
+        if (monthly && (!periodDate(monthly) || !monthly.startsWith(`${month}-`))) {
             return res.status(400).json({ message: "Tanggal harus berada di bulan yang sama." });
         }
-        if (!iso) {
-            await sql`DELETE FROM gup_batas_tanggal WHERE bulan = ${month}`;
-            return res.status(200).json({ month, tanggal: "" });
+        if (annual && (!periodDate(annual) || !annual.startsWith(`${year}-`))) {
+            return res.status(400).json({ message: "Tanggal batas akhir tahun harus berada di tahun yang sama." });
         }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return res.status(400).json({ message: "Tanggal tidak valid." });
-        await sql`
-            INSERT INTO gup_batas_tanggal (bulan, tanggal, diubah_oleh, updated_at)
-            VALUES (${month}, ${iso}, ${req.viewer.name}, NOW())
-            ON CONFLICT (bulan) DO UPDATE
-            SET tanggal = EXCLUDED.tanggal, diubah_oleh = EXCLUDED.diubah_oleh, updated_at = NOW()`;
-        return res.status(200).json({ month, tanggal: iso, diubahOleh: req.viewer.name });
+        const save = async db => {
+            if (updateBulan) await saveBatasGup(db, month, monthly, req.viewer.name);
+            if (updateTahun) await saveBatasAkhirTahunGup(db, Number(year), annual, req.viewer.name);
+        };
+        if (updateBulan && updateTahun) await sql.begin(save);
+        else await save(sql);
+        return res.status(200).json({
+            month, diubahOleh: req.viewer.name,
+            ...(updateBulan && {tanggal: monthly}),
+            ...(updateTahun && {batasAkhirTahun: annual}),
+        });
     } catch (error) {
         if (error.code === UNDEFINED_TABLE) {
-            console.error("gup_batas_tanggal missing - apply migration 004.", error);
+            console.error("Tabel batas GUP belum tersedia. Periksa migrasi 004 dan 014.", error);
             return res.status(500).json({ message: "Tabel batas GUP belum tersedia di database." });
         }
         console.error("Error in PUT /bendahara/batas-gup:", error);
@@ -1832,6 +1895,10 @@ app.post("/bendahara/buat-ajuan", handleAjuanUpload, async (req, res) => {
             if (jenis.hasTable && !hasTable) {
                 return res.status(400).json({ message: "Data tabel wajib diisi." });
             }
+            if (jenisSlug === "gup") {
+                const cutoffError = await gupYearEndDateError(req, tanggalAjuan);
+                if (cutoffError) return res.status(400).json({message: cutoffError, code: "GUP_DATE_RESTRICTED"});
+            }
             // Read here rather than at the upload below: whether a PJK is coming decides
             // the mirror, which decides what this route has to read from the sheet
             const bupotFile = req.files?.file?.[0];
@@ -2361,6 +2428,11 @@ app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
         const legacySubjenis = !storedSubjenis && resolveJenis(currentAntrianValues[3]) === editJenis;
         const subjenisError = validasiSubjenis(editJenisKey, subjenis, legacySubjenis);
         if (subjenisError) return res.status(400).json({ message: subjenisError });
+        if (editJenisKey === "gup") {
+            const oldRequestDate = trimmed(currentCanonical[3]).toLowerCase() === "gup" ? currentCanonical[5] : "";
+            const cutoffError = await gupYearEndDateError(req, antrianValues[4], oldRequestDate);
+            if (cutoffError) return res.status(400).json({message: cutoffError, code: "GUP_DATE_RESTRICTED"});
+        }
 
         // Validate the parent/subjenis pair before any Drive writes or removal.
         if (bupotFile || pjkFile || removePjk) {
@@ -2979,6 +3051,12 @@ async function saveAksiPengajuan(req, res) {
             return res.status(400).json({ error: "Keyword not found in column A" });
         }
 
+        const previousAntrianRow = allRows[rowIndex - 1];
+        if (trimmed(previousAntrianRow[3]).toLowerCase() === "gup") {
+            const cutoffError = await gupYearEndDateError(req, tgl_setuju, previousAntrianRow[6]);
+            if (cutoffError) return res.status(400).json({message: cutoffError});
+        }
+
         let preparedBp=null;
         if (documentData !== undefined) {
             if (!monitoringDrppData || String(monitoringDrppData.trans_id).trim()!==String(no_antri).trim())
@@ -3009,7 +3087,6 @@ async function saveAksiPengajuan(req, res) {
 
         // Whether this save is actually a new decision. Ticking Buat DRPP or filling a date is
         // not one, and both the notification below and the Tanggal Perbaikan clear turn on it.
-        const previousAntrianRow = allRows[rowIndex - 1] || [];
         const verdictChanged = trimmed(status_pajak) !== trimmed(previousAntrianRow[12])
             || trimmed(sedia_anggaran) !== trimmed(previousAntrianRow[13]);
         // A fresh note on an unchanged verdict is still this desk answering the satker, so it

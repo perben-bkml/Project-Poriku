@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback } from "react";
 import apiClient from "../../lib/apiClient";
+import { bulanGupBerjalan } from "../../lib/gupDate.js";
 import LoadingAnimate from "../../ui/loading.jsx";
 import { formatRupiah, formatTanggalPanjang, sisaGupBands, hariKerja, sisaGupHeadData, monthNames } from "./head-data.js";
 
@@ -35,8 +36,7 @@ function CekSisaGup() {
     const muat = useCallback(async () => {
         setMemuat(true);
         setGagal(false);
-        const year = localStorage.getItem('poriku-selected-year') || new Date().getFullYear().toString();
-        const month = `${year}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
+        const month = bulanGupBerjalan();
         try {
             const response = await apiClient.get('/bendahara/sisa-gup', { params: { month } });
             setData(response.data);
@@ -50,11 +50,9 @@ function CekSisaGup() {
 
     // Fetch on the first open only; toggling and picking dates never hit the network again
     const toggle = useCallback(() => {
-        setTerbuka(open => {
-            if (!open && !data && !memuat) muat();
-            return !open;
-        });
-    }, [data, memuat, muat]);
+        if (!terbuka && !data && !memuat) muat();
+        setTerbuka(open => !open);
+    }, [terbuka, data, memuat, muat]);
 
     const muatUlang = useCallback(() => { setTerpilih(""); muat(); }, [muat]);
 
@@ -62,13 +60,14 @@ function CekSisaGup() {
     // instead of advertising a remaining amount nobody can claim
     const days = useMemo(() => {
         if (!data) return [];
-        const batas = data.batasTanggal || "";
+        const batas = [data.batasTanggal, data.batasAkhirTahun].filter(Boolean).sort()[0];
         return weekdaysOf(data.month).map(day => {
             const used = data.days[day.tanggal]?.used || 0;
             return {
                 ...day, used, sisa: data.limit - used,
                 batas: day.tanggal === batas,
                 tutup: !!batas && day.tanggal > batas,
+                tutupAkhirTahun: Boolean(data.batasAkhirTahun && day.tanggal > data.batasAkhirTahun),
             };
         });
     }, [data]);
@@ -105,7 +104,7 @@ function CekSisaGup() {
                                 <span className={`gup-legend-dot ${band.className}`} />{band.label}
                             </span>
                         ))}
-                        {data.batasTanggal && <span className="gup-legend-item">
+                        {days.some(day => day.batas) && <span className="gup-legend-item">
                             <span className="gup-legend-dot gup-dot-batas" />Batas pengajuan
                         </span>}
                         <button type="button" className="gup-reload" onClick={muatUlang}>Muat ulang</button>
@@ -117,12 +116,13 @@ function CekSisaGup() {
                             <div className="gup-cell-empty" key={`pad-${index}`} />)}
                         {days.map(day => (
                             <button type="button" key={day.tanggal}
+                                disabled={day.tutupAkhirTahun}
                                 className={`gup-cell ${day.tutup ? "gup-cell-tutup" : bandOf(day.sisa).className}`
                                     + (day.batas ? " gup-cell-batas" : "")
                                     + (day.tanggal === terpilih ? " gup-cell-active" : "")}
                                 aria-pressed={day.tanggal === terpilih}
                                 aria-label={day.tutup
-                                    ? `${day.tanggal}, di luar batas pengajuan GUP`
+                                    ? `${day.tanggal}, di luar batas pengajuan GUP${day.tutupAkhirTahun ? " akhir tahun" : ""}`
                                     : `${day.tanggal}, sisa ${formatRupiah(day.sisa)}${day.batas ? ", batas pengajuan GUP" : ""}`}
                                 onClick={() => setTerpilih(current => current === day.tanggal ? "" : day.tanggal)}>
                                 <span className="gup-cell-day">{day.day}</span>
@@ -135,6 +135,12 @@ function CekSisaGup() {
                         <p className="gup-note gup-note-batas">
                             Batas pengajuan GUP bulan ini :{" "}
                             <strong className="gup-batas-tanggal">{formatTanggalPanjang(data.batasTanggal)}</strong>
+                        </p>}
+                    {data.batasAkhirTahun &&
+                        <p className="gup-note gup-note-batas">
+                            Batas akhir tahun GUP{" "}
+                            <strong className="gup-batas-tanggal">{formatTanggalPanjang(data.batasAkhirTahun)}</strong>.
+                            {" "}Tanggal setelahnya ditutup hingga akhir tahun.
                         </p>}
                         <br/>
                     {diabaikan.length > 0 &&

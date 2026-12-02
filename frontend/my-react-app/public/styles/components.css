@@ -259,6 +259,10 @@
     transform: none;
 }
 
+.gup-cell-tutup:disabled {
+    cursor: not-allowed;
+}
+
 /* The last date a GUP may be submitted. It overrides its band rather than ringing it: a
    busy final day lands on the merah band, where a red ring on a red fill disappears. The
    remaining amount stays printed on the cell, so dropping the band loses no information. */
@@ -408,6 +412,13 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
+}
+
+.batas-mode {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.9rem;
 }
 
 .batas-input {

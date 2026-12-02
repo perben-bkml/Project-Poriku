@@ -1,84 +1,119 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import apiClient from "../../lib/apiClient";
+import { bulanGupBerjalan } from "../../lib/gupDate.js";
 import { formatTanggalPanjang, monthNames } from "./head-data.js";
 
-// Same month the bendahara's Cek Sisa GUP grid draws: the selected year plus the current
-// calendar month, so both sides always mean the same bucket
-function bulanBerjalan() {
-    const year = localStorage.getItem('poriku-selected-year') || new Date().getFullYear().toString();
-    return `${year}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
-}
-
 function BatasGup() {
-    const bulan = useMemo(bulanBerjalan, []);
+    const bulan = useMemo(bulanGupBerjalan, []);
+    const tahun = bulan.slice(0, 4);
     const [tanggal, setTanggal] = useState("");
     const [tersimpan, setTersimpan] = useState("");
+    const [tanggalTahunan, setTanggalTahunan] = useState("");
+    const [tahunanTersimpan, setTahunanTersimpan] = useState("");
+    const [modeAkhirTahun, setModeAkhirTahun] = useState(false);
     const [sibuk, setSibuk] = useState(true);
+    const [gagalMuat, setGagalMuat] = useState(false);
     const [pesan, setPesan] = useState("");
 
-    // The date picker is clamped to the month so a batas can never land outside it
-    const rentang = useMemo(() => {
-        const [year, monthNumber] = bulan.split("-").map(Number);
-        const akhir = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
-        return { min: `${bulan}-01`, max: `${bulan}-${akhir}` };
+    const muat = useCallback(async () => {
+        setSibuk(true);
+        setGagalMuat(false);
+        setPesan("");
+        try {
+            const {data} = await apiClient.get('/bendahara/batas-gup', {params: {month: bulan}});
+            const batasTahunan = data.batasAkhirTahun || "";
+            setTanggal(data.tanggal);
+            setTersimpan(data.tanggal);
+            setTanggalTahunan(batasTahunan);
+            setTahunanTersimpan(batasTahunan);
+            setModeAkhirTahun(Boolean(batasTahunan));
+        } catch (error) {
+            console.error("Gagal memuat batas GUP.", error);
+            setGagalMuat(true);
+            setPesan("Gagal memuat batas tanggal.");
+        } finally {
+            setSibuk(false);
+        }
     }, [bulan]);
 
-    useEffect(() => {
-        (async () => {
-            try {
-                const response = await apiClient.get('/bendahara/batas-gup', { params: { month: bulan } });
-                setTanggal(response.data.tanggal);
-                setTersimpan(response.data.tanggal);
-            } catch (error) {
-                console.error("Gagal memuat batas GUP.", error);
-                setPesan("Gagal memuat batas tanggal.");
-            } finally {
-                setSibuk(false);
-            }
-        })();
-    }, [bulan]);
+    useEffect(() => { muat(); }, [muat]);
 
-    const simpan = useCallback(async (nilai) => {
+    async function simpan(perubahan) {
         setSibuk(true);
         setPesan("");
         try {
-            await apiClient.put('/bendahara/batas-gup', { month: bulan, tanggal: nilai });
-            setTanggal(nilai);
-            setTersimpan(nilai);
-            setPesan(nilai ? "Batas tanggal tersimpan." : "Batas tanggal dihapus.");
+            const {data} = await apiClient.put('/bendahara/batas-gup', {month: bulan, ...perubahan});
+            if (data.tanggal !== undefined) {
+                setTanggal(data.tanggal);
+                setTersimpan(data.tanggal);
+            }
+            if (data.batasAkhirTahun !== undefined) {
+                setTanggalTahunan(data.batasAkhirTahun);
+                setTahunanTersimpan(data.batasAkhirTahun);
+                setModeAkhirTahun(Boolean(data.batasAkhirTahun));
+            }
+            setPesan(Object.values(perubahan).some(Boolean) ? "Batas tanggal tersimpan." : "Batas tanggal dihapus.");
         } catch (error) {
             console.error("Gagal menyimpan batas GUP.", error);
             setPesan(error.response?.data?.message || "Gagal menyimpan batas tanggal.");
         } finally {
             setSibuk(false);
         }
-    }, [bulan]);
+    }
+
+    const bulanNomor = Number(bulan.slice(5));
+    const hariTerakhir = new Date(Date.UTC(Number(tahun), bulanNomor, 0)).getUTCDate();
+    const nilaiTanggal = modeAkhirTahun ? tanggalTahunan : tanggal;
+    const batasTersimpan = modeAkhirTahun ? tahunanTersimpan : tersimpan;
+    const min = modeAkhirTahun ? `${tahun}-01-01` : `${bulan}-01`;
+    const max = modeAkhirTahun ? `${tahun}-12-31` : `${bulan}-${hariTerakhir}`;
+    const tanggalBerubah = Boolean(nilaiTanggal && nilaiTanggal >= min && nilaiTanggal <= max && nilaiTanggal !== batasTersimpan);
+    const nonaktifkanMode = !modeAkhirTahun && Boolean(tahunanTersimpan);
+    const simpanPilihan = () => {
+        if (modeAkhirTahun) return simpan({batasAkhirTahun: tanggalTahunan});
+        return simpan({
+            ...(tanggalBerubah && {tanggal}),
+            ...(nonaktifkanMode && {batasAkhirTahun: ""}),
+        });
+    };
+    const disabled = sibuk || gagalMuat;
+    const judul = modeAkhirTahun ? "Tanggal Maksimal GUP Akhir Tahun" : "Tanggal Maksimal GUP Bulan Ini";
 
     return (
         <div className="gup-panel batas-panel">
             <div className="gup-panel-head">
-                <h2 className="gup-title">Tanggal Maksimal GUP Bulan Ini</h2>
+                <h2 className="gup-title">{judul}</h2>
                 <span className="gup-legend-month">
-                    {monthNames[Number(bulan.slice(5))].title} {bulan.slice(0, 4)}
+                    {modeAkhirTahun ? tahun : `${monthNames[bulanNomor].title} ${tahun}`}
                 </span>
             </div>
             <div className="gup-body batas-body">
                 <div className="batas-row">
-                    <input type="date" className="batas-input" value={tanggal} disabled={sibuk}
-                        min={rentang.min} max={rentang.max} aria-label="Tanggal maksimal GUP"
-                        onChange={event => setTanggal(event.target.value)} />
-                    <button type="button" className="gup-toggle" disabled={sibuk || !tanggal || tanggal === tersimpan}
-                        onClick={() => simpan(tanggal)}>Simpan</button>
-                    {tersimpan && <button type="button" className="gup-reload batas-hapus" disabled={sibuk}
-                        onClick={() => simpan("")}>Hapus batas</button>}
+                    <input type="date" className="batas-input" value={nilaiTanggal} disabled={disabled}
+                        min={min} max={max} aria-label={judul}
+                        onChange={event => (modeAkhirTahun ? setTanggalTahunan : setTanggal)(event.target.value)} />
+                    <label className="batas-mode">
+                        <input type="checkbox" checked={modeAkhirTahun} disabled={disabled}
+                            onChange={event => setModeAkhirTahun(event.target.checked)} />
+                        Mode Akhir Tahun
+                    </label>
+                    <button type="button" className="gup-toggle" disabled={disabled || (!tanggalBerubah && !nonaktifkanMode)}
+                        onClick={simpanPilihan}>Simpan</button>
+                    {batasTersimpan && <button type="button" className="gup-reload batas-hapus" disabled={disabled}
+                        onClick={() => simpan(modeAkhirTahun ? {batasAkhirTahun: ""} : {tanggal: ""})}>Hapus batas</button>}
+                    {gagalMuat && <button type="button" className="gup-reload" onClick={muat}>Muat ulang</button>}
                 </div>
                 {tersimpan
                     ? <p className="gup-note gup-note-batas">
-                        Tanggal yang ditentukan: {" "}
+                        Batas pengajuan GUP bulan ini{" "}
                         <strong className="gup-batas-tanggal">{formatTanggalPanjang(tersimpan)}</strong>
                     </p>
-                    : <p className="gup-note">Belum ada batas. Seluruh hari kerja bulan ini terbuka untuk pengajuan GUP.</p>}
-                {pesan && <p className="gup-note batas-pesan">{pesan}</p>}
+                    : !tahunanTersimpan && !disabled && <p className="gup-note">Belum ada batas pengajuan GUP bulan ini.</p>}
+                {tahunanTersimpan && <p className="gup-note gup-note-batas">
+                    Batas akhir tahun GUP{" "}
+                    <strong className="gup-batas-tanggal">{formatTanggalPanjang(tahunanTersimpan)}</strong>
+                </p>}
+                {pesan && <p className="gup-note batas-pesan" role="status">{pesan}</p>}
             </div>
         </div>
     );

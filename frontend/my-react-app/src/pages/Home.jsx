@@ -21,6 +21,7 @@ function Home() {
 
     // Year state (load from localStorage or default to current year)
     const currentYear = new Date().getFullYear();
+    const availableYears = Array.from({length: Math.max(currentYear, 2026) - 2025 + 1}, (_, index) => 2025 + index);
     const [selectedYear, setSelectedYear] = useState(() => {
         const saved = localStorage.getItem('poriku-selected-year');
         return saved || currentYear.toString();
@@ -116,8 +117,7 @@ function Home() {
                         value={selectedYear}
                         onChange={handleYearChange}
                     >
-                        <option value="2025">2025</option>
-                        <option value="2026">2026</option>
+                        {availableYears.map(year => <option key={year} value={year}>{year}</option>)}
                     </select>
                 </div>
 

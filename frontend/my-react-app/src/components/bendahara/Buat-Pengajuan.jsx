@@ -65,6 +65,7 @@ function BuatPengajuan(props) {
     // Seeded like nomorSpp above: the input is controlled, so leaving this empty made an
     // untouched "ubah" write "" over the Request Tanggal the row already had
     const [tanggalAjuan, setTanggalAjuan] = useState(() => props.passedData?.[4] || "");
+    const [tanggalGupError, setTanggalGupError] = useState("");
     const [lockRow, setLockRow] = useState(false);
 
     //State for reading and edit tabledata
@@ -209,6 +210,7 @@ function BuatPengajuan(props) {
         setComponentType(newComponentType);
         setSubjenis(newComponentType === "buat" ? "" : props.passedData?.[15] || "");
         setSubjenisError("");
+        setTanggalGupError("");
 
         // LS Pegawai and LS Platform never wrote a table block, so there is nothing to fetch
         if (newComponentType !== "buat" && !isTanpaTabel) {
@@ -835,6 +837,7 @@ function BuatPengajuan(props) {
     async function handleSubmit(event){
         event.preventDefault();
         setIsPopup(false);
+        setTanggalGupError("");
         if (!validateSubjenis()) return;
 
         // Grabbing input & select tag values from useState
@@ -924,6 +927,7 @@ function BuatPengajuan(props) {
                 }
             }
             console.log("Failed to send data.", err)
+            if (err.response?.data?.code === "GUP_DATE_RESTRICTED") setTanggalGupError(err.response.data.message);
             setIsLoading(false);
         }
     }
@@ -932,6 +936,7 @@ function BuatPengajuan(props) {
     async function handleSubmitEdit(event){
         event.preventDefault();
         setIsPopup(false);
+        setTanggalGupError("");
         if (!validateSubjenis()) return;
 
         if (isPjkCorrection) {
@@ -1069,6 +1074,7 @@ function BuatPengajuan(props) {
                 }
             }
             console.log("Failed to send data.", err)
+            if (err.response?.data?.code === "GUP_DATE_RESTRICTED") setTanggalGupError(err.response.data.message);
             setIsLoading(false);
         }
     }
@@ -1258,12 +1264,16 @@ function BuatPengajuan(props) {
                         <input type="date" id="aju-date" name="tanggal-ajuan" className="pengajuan-date"
                             readOnly={componentType === "lihat"}
                             value={tanggalAjuan}
-                            onChange={(e)=>setTanggalAjuan(e.target.value)}/>
+                            aria-invalid={ajuan === "gup" && tanggalGupError ? "true" : undefined}
+                            aria-describedby={ajuan === "gup" && tanggalGupError ? "aju-date-error" : undefined}
+                            onChange={event => { setTanggalAjuan(event.target.value); setTanggalGupError(""); }}/>
                         </>}
                     </div>
                     {subjenisRequired && subjenisError && <p id="aju-subjenis-error" className="pengajuan-form-error" role="alert">{subjenisError}</p>}
                     {nomorSppRequired && sppError ?
                         <p id="aju-spp-error" className="pengajuan-form-error" role="alert">{sppError}</p> : null}
+                    {ajuan === "gup" && tanggalGupError &&
+                        <p id="aju-date-error" className="pengajuan-form-error" role="alert">{tanggalGupError}</p>}
                     </fieldset>
                     <br/>
                     <div className={`pengajuan-form-tabledata${isPjkCorrection ? " pengajuan-has-correction" : ""}`}>

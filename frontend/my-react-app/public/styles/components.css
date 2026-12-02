@@ -459,6 +459,49 @@
     overflow: hidden;
 }
 
+.dp-sort-header {
+    all: unset;
+    cursor: pointer;
+}
+
+.dp-table th.dp-sort-cell {
+    position: relative;
+}
+
+.dp-fixed-columns {
+    table-layout: fixed;
+}
+
+.dp-fixed-columns > tbody > tr > td,
+.dp-fixed-columns > tbody .dp-status {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.dp-sort-header::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+}
+
+.dp-sort-header:focus-visible::after {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+}
+
+.dp-sort-header svg {
+    position: absolute;
+    inset-inline-end: 1px;
+    top: 50%;
+    width: 12px;
+    height: 12px;
+    transform: translateY(-50%);
+}
+
+th:not([aria-sort]) .dp-sort-header svg {
+    opacity: 0.6;
+}
+
 .dp-toolbar {
     display: flex;
     align-items: center;

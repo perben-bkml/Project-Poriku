@@ -1,4 +1,4 @@
-import {useState, Fragment, useEffect, useRef, memo} from 'react';
+import {useState, Fragment, useEffect, useMemo, useRef, memo} from 'react';
 // Import Material UI Table
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
@@ -8,6 +8,7 @@ import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import TableFooter from '@mui/material/TableFooter';
 // Other Material UI
+import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
@@ -27,6 +28,7 @@ import Button from '@mui/material/Button';
 import LoadingAnimate from './loading';
 import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal } from '../components/bendahara/head-data.js';
 import { anggaranSebabLabel, anggaranTandaMak, tandaMakPesan } from '../components/verifikasi/head-data.js';
+import { sortTableRows } from '../lib/tableSort.js';
 
 // dash() stringifies, so it must never reach a cell whose content is already a node -
 // Pengujian-PJK puts an <a> in Dok. Verifikasi and it would render as [object Object]
@@ -34,6 +36,43 @@ const dashCell = (value) => value !== null && typeof value === "object" ? value 
 import PropTypes from 'prop-types';
 
 const headLabel = (head) => typeof head === "string" ? head : head?.label ?? "";
+
+function SortHeaderButton({label, direction, onClick}) {
+    return (
+        <button type="button" className="dp-sort-header" onClick={onClick}>
+            {label}
+            {direction === "asc" ? <KeyboardArrowUpIcon/>
+                : direction === "desc" ? <KeyboardArrowDownIcon/> : <UnfoldMoreIcon/>}
+        </button>
+    );
+}
+
+SortHeaderButton.propTypes = {
+    label: PropTypes.string.isRequired,
+    direction: PropTypes.oneOf(["asc", "desc"]),
+    onClick: PropTypes.func.isRequired,
+};
+
+function useSortColumnWidths() {
+    const headerRef = useRef(null);
+    const [widths, setWidths] = useState(null);
+    const lockWidths = () => {
+        // Rows on another page can have longer values. Capture the current widths once.
+        if (!widths && headerRef.current) {
+            setWidths(Array.from(headerRef.current.cells, cell => cell.getBoundingClientRect().width));
+        }
+    };
+    const layout = widths ? {
+        className: "dp-fixed-columns",
+        style: {minWidth: widths.reduce((sum, width) => sum + width, 0)},
+    } : {};
+    const columns = widths && (
+        <colgroup>
+            {widths.map((width, index) => <col key={index} style={{width}}/>)}
+        </colgroup>
+    );
+    return {headerRef, lockWidths, layout, columns};
+}
 
 const BUKTI_SETOR_STYLE = {
     "Sudah Diunggah": { color: "var(--theme-fill-9fffc3, #9FFFC3)", textcolor: "var(--theme-ink-0f9043, #0F9043)" },
@@ -121,6 +160,8 @@ export function TableKelola(props) {
     const [tableType, setTableType] = useState("")
     const [page, setPage] = useState(0)
     const [rowsPerPage, setRowsPerPage] = useState(10)
+    const [sort, setSort] = useState(null);
+    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths();
     const [sudahVerifSum, setSudahVerifSum] = useState("0");
     const [checkedItems, setCheckedItems] = useState(new Set());
     const mousePositionRef = useRef({ x: 0, y: 0 });
@@ -160,15 +201,18 @@ export function TableKelola(props) {
         };
     }, [tableType, checkedItems.size]);
 
-    const hasPajak = (row) => (props.filterColumns || [])
-        .some(column => {
+    const { content, filterActive, filterColumns, sortTypes } = props;
+    const visibleRows = useMemo(() => {
+        const hasPajak = row => (filterColumns || []).some(column => {
             const value = String(row[column] ?? "").trim();
             return value !== "" && value.replace(/[.\s]/g, "") !== "0";
         });
-    // Computed above the early returns below so the sorot effect stays unconditional
-    const visibleRows = (props.content || [])
-        .map((row, index) => ({ row, index }))
-        .filter(({ row }) => !props.filterActive || hasPajak(row));
+        // Keep the original index for fullContent lookups and selection after sorting.
+        const rows = (content || []).map((row, index) => ({ row, index }))
+            .filter(({ row }) => !filterActive || hasPajak(row));
+        const sortType = sort && sortTypes?.[sort.column];
+        return sortType ? sortTableRows(rows, sort.column, sortType, sort.direction) : rows;
+    }, [content, filterActive, filterColumns, sort, sortTypes]);
 
     // Computed out here because Row's own props shadow the table's. Kelola and monitor are
     // both the layouts with an expand column and the two that carry the Daftar Pengajuan
@@ -225,6 +269,15 @@ export function TableKelola(props) {
 
     const handleChangeRowsPerPage = (event) => {
         setRowsPerPage(parseInt(event.target.value, 10));
+        setPage(0);
+    };
+
+    const changeSort = column => {
+        lockWidths();
+        setSort(current => {
+            if (current?.column !== column) return { column, direction: "asc" };
+            return current.direction === "asc" ? { column, direction: "desc" } : null;
+        });
         setPage(0);
     };
 
@@ -549,7 +602,7 @@ export function TableKelola(props) {
                 </TableRow>
 
                 <TableRow>
-                    <TableCell sx ={{ paddingBottom: 0, paddingTop: 0, border: "none" }} colSpan={tableType === "kelola" || tableType === "monitor"?  props.rowData[0].length + 2 : 20}>
+                    <TableCell sx ={{ paddingBottom: 0, paddingTop: 0, border: "none" }} colSpan={gayaDaftar ? props.rowData.length + 1 : 20}>
                         <Collapse in={isOpen} timeout="auto" unmountOnExit>
                             <div className="collapsible">
                                 <button className="btn-aksi" onClick={() => handleAksiClick(props.rowIndex)}>{aksiLabel}</button>
@@ -593,25 +646,34 @@ export function TableKelola(props) {
         <TableContainer 
             ref={tableContainerRef}
             sx={gayaDaftar
-                ? { maxHeight: 900, overflowX: 'auto' }
+                ? { maxHeight: 900, overflowX: 'auto', scrollbarGutter: sortTypes ? 'stable' : undefined }
                 : { maxWidth: "96%", margin: "auto", borderRadius: "10px",
                     border: "0.8px solid var(--theme-border, rgb(236, 236, 236))", maxHeight: 900, overflowX: 'auto' }}
             onMouseMove={handleMouseMove}>
-            <Table stickyHeader aria-label="sticky table" sx={{ transform: "translateZ(0)"}}>
+            <Table stickyHeader aria-label="sticky table" {...layout} sx={{transform: "translateZ(0)"}}>
+                {columns}
                 <TableHead>
-                    <TableRow sx={gayaDaftar ? null : {backgroundColor: "var(--theme-table-header, #00449C)"}}>
+                    <TableRow ref={sortTypes ? headerRef : undefined}
+                        sx={gayaDaftar ? null : {backgroundColor: "var(--theme-table-header, #00449C)"}}>
                     {gayaDaftar ? <TableCell sx={{...HEAD_CELL, width: "30px"}}></TableCell> : null}
-                    {props.header.map((data, index) => (
-                        <TableCell key={index} sx={{
-                            ...(gayaDaftar
-                                ? { ...HEAD_CELL,
-                                    ...(kolomGaya(headLabels[index])?.textAlign ? { textAlign: "right" } : null) }
-                                : { fontSize: "1rem", fontWeight: 550, color: "white",
-                                    backgroundColor: "var(--theme-table-header, #00449C)", minWidth: data.minWidth }),
-                            ...( index < 2 && props.feature === "AksiDrpp" && { position: "sticky", left: '0px', zIndex: 1100, backgroundColor: gayaDaftar ? "var(--theme-fill-f4f7fb, #F4F7FB)" : "var(--theme-table-header, #00449C)" } )
-                            }}>
-                            {headLabel(data)}</TableCell>
-                    ))}
+                    {props.header.map((data, index) => {
+                        const direction = sort?.column === index ? sort.direction : false;
+                        return (
+                            <TableCell key={index} sortDirection={direction} sx={{
+                                ...(gayaDaftar
+                                    ? { ...HEAD_CELL,
+                                        ...(kolomGaya(headLabels[index])?.textAlign ? { textAlign: "right" } : null) }
+                                    : { fontSize: "1rem", fontWeight: 550, color: "white",
+                                        backgroundColor: "var(--theme-table-header, #00449C)", minWidth: data.minWidth }),
+                                ...( index < 2 && props.feature === "AksiDrpp" && { position: "sticky", left: '0px', zIndex: 1100, backgroundColor: gayaDaftar ? "var(--theme-fill-f4f7fb, #F4F7FB)" : "var(--theme-table-header, #00449C)" } )
+                                }}>
+                                {sortTypes?.[index] ? (
+                                    <SortHeaderButton label={headLabels[index]} direction={direction || undefined}
+                                        onClick={() => changeSort(index)}/>
+                                ) : headLabels[index]}
+                            </TableCell>
+                        );
+                    })}
                     </TableRow>
                 </TableHead>
                 <TableBody>
@@ -704,6 +766,7 @@ TableKelola.propTypes = {
     tandaMak: PropTypes.object,
     header: PropTypes.array,
     content: PropTypes.array,
+    sortTypes: PropTypes.arrayOf(PropTypes.oneOf(["date", "number", "text"])),
     fullContent: PropTypes.array,
     loading: PropTypes.bool,
     feature: PropTypes.string,
@@ -1320,8 +1383,19 @@ DaftarRow.propTypes = {
 
 export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerPage, rowsPerPageOptions,
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
-                                       onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, emptyMessage = "Belum ada pengajuan." }) {
+                                       onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, sort, onSort,
+                                       emptyMessage = "Belum ada pengajuan." }) {
     const span = summaryColumns ? summaryColumns.length + 1 : DAFTAR_FIXED_COLUMNS + jenisColumns.length + extraColumns.length;
+    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths();
+    const sortableColumns = summaryColumns || [
+        {label: "No.", field: "id"},
+        {label: "Jenis", field: "jenis"},
+        ...jenisColumns,
+        {label: "Nominal", field: "nominal", numeric: true},
+        {label: "Tgl. Antri", field: "tglAjuan"},
+        ...extraColumns,
+        {label: "Status", field: "status"},
+    ];
     return (
         <div className="dp-table-card">
             <div className="dp-toolbar">
@@ -1336,21 +1410,22 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                 </label>
             </div>
             <div className="dp-scroll">
-                <table className="dp-table">
+                <table className={layout.className ? `dp-table ${layout.className}` : "dp-table"} style={layout.style}>
+                    {columns}
                     <thead>
-                        <tr>
-                            {summaryColumns ? summaryColumns.map(column => (
-                                <th key={column.field} className={column.numeric ? "dp-th-right" : undefined}>{column.label}</th>
-                            )) : <>
-                            <th className="dp-cell-toggle"><span className="dp-sr-only">Rincian</span></th>
-                            <th>No.</th>
-                            <th>Jenis</th>
-                            {jenisColumns.map(column => <th key={column.field}>{column.label}</th>)}
-                            <th className="dp-th-right">Nominal</th>
-                            <th>Tgl. Antri</th>
-                            {extraColumns.map(column => <th key={column.field}>{column.label}</th>)}
-                            <th>Status</th>
-                            </>}
+                        <tr ref={headerRef}>
+                            {!summaryColumns && <th className="dp-cell-toggle"><span className="dp-sr-only">Rincian</span></th>}
+                            {sortableColumns.map(({field, label, numeric}) => {
+                                const direction = sort?.column === field ? sort.direction : undefined;
+                                const ariaSort = direction && (direction === "asc" ? "ascending" : "descending");
+                                return <th key={field} scope="col" aria-sort={ariaSort}
+                                    className={numeric ? "dp-sort-cell dp-th-right" : "dp-sort-cell"}>
+                                    <SortHeaderButton label={label} direction={direction} onClick={() => {
+                                        if (rows.length) lockWidths();
+                                        onSort(field);
+                                    }}/>
+                                </th>;
+                            })}
                             <th className="dp-th-right">Aksi</th>
                         </tr>
                     </thead>
@@ -1386,6 +1461,11 @@ TableDaftarPengajuan.propTypes = {
     summaryColumns: PropTypes.array,
     onPageChange: PropTypes.func.isRequired,
     onRowsPerPageChange: PropTypes.func.isRequired,
+    sort: PropTypes.shape({
+        column: PropTypes.string.isRequired,
+        direction: PropTypes.oneOf(["asc", "desc"]).isRequired,
+    }),
+    onSort: PropTypes.func.isRequired,
     onView: PropTypes.func.isRequired,
     onViewPajak: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,

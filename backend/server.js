@@ -986,9 +986,7 @@ app.get("/bendahara/antrian", async (req, res) => {
         }
         // kategori is the daftar's tab split, counted over every row rather than a page
         filteredRows = filterKategoriAntrian(filteredRows, kategori);
-        // Latest first. The two sheets each number their own rows, so the timestamp is
-        // the only ordering the merged list can share.
-        filteredRows = sortAntrianLatestFirst(filteredRows);
+        filteredRows = sortAntrianRows(filteredRows, req.query);
 
         const totalFiltered = filteredRows.length;
 
@@ -1023,8 +1021,9 @@ app.get("/bendahara/filter-date", async (req, res) => {
         allRows = filterJenisAntrian(cariNomorAntrian(allRows, req.query.cariNomor), req.query.jenis, req.query.subjenis);
 
         // Filter rows whose timestamp matches the date prefix
-        const filteredRows = sortAntrianLatestFirst(
-            allRows.filter(row => String(row[1] ?? "").startsWith(datePrefix))
+        const filteredRows = sortAntrianRows(
+            allRows.filter(row => String(row[1] ?? "").startsWith(datePrefix)),
+            req.query,
         );
         // Error handling if no keyword found
         if (filteredRows.length === 0 && !includePajak) {
@@ -1458,9 +1457,81 @@ function matchMirrorAntrianRow(mirrorRows, antrianRowValues, purpose = "update")
     return matches[0];
 }
 
-// Timestamps are 'yyyy-mm-dd hh:mm:ss', so a plain string compare orders them correctly
-function sortAntrianLatestFirst(rows) {
-    return [...rows].sort((a, b) => String(b[1] ?? "").localeCompare(String(a[1] ?? "")));
+const ANTRIAN_COLLATOR = new Intl.Collator("id-ID", {numeric: true, sensitivity: "base"});
+// These values follow the columns displayed by Daftar-Pengajuan.jsx.
+const isAntrianGupKkp = row => row[ANTRIAN_FLOW_INDEX] === "verif"
+    && trimmed(row[ANTRIAN_JENIS_INDEX]).toLowerCase() === "gup kkp";
+
+function antrianSortDate(value) {
+    if (typeof value === "number") {
+        return toIsoDate(Math.floor(value)) ? SHEET_EPOCH_MS + value * 86400000 : null;
+    }
+    const match = trimmed(value).match(/^([\d/-]+)(?:[ T]+((?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?))?$/);
+    if (!match) return null;
+    const date = periodDate(toIsoDate(match[1]));
+    return date ? Date.parse(`${date}T${match[2] || "00:00"}Z`) : null;
+}
+
+function antrianSortNominal(value) {
+    if (typeof value === "number") return Number.isFinite(value) ? value : null;
+    const text = trimmed(value);
+    if (!text) return null;
+    const decimalPlaces = text.match(/,(\d+)\)?$/)?.[1].length || 0;
+    const numeric = parseRupiah(text) / 10 ** decimalPlaces;
+    return Number.isFinite(numeric) ? numeric : null;
+}
+
+const ANTRIAN_REPAIR_LABELS = {
+    "": "Belum Diperbaiki",
+    "sudah upload": "Sudah Diperbaiki",
+    tolak: "Perbaikan Ditolak",
+    ok: "Sudah OK",
+};
+function antrianRepairLabel(row) {
+    if (row[ANTRIAN_REPAIR_OVERDUE_INDEX] === true) return "Lewat Batas Deadline";
+    const status = trimmed(row[ANTRIAN_REPAIR_STATUS_INDEX]);
+    const key = status.toLowerCase();
+    return Object.hasOwn(ANTRIAN_REPAIR_LABELS, key) ? ANTRIAN_REPAIR_LABELS[key] : status;
+}
+
+const ANTRIAN_SORT_COLUMNS = new Map([
+    ["id", row => row[0]],
+    ["jenis", row => jenisDenganSubjenis(row[ANTRIAN_JENIS_INDEX], row[ANTRIAN_SUBJENIS_INDEX])],
+    ["nominal", row => antrianSortNominal(row[4])],
+    ["tglAjuan", row => antrianSortDate(row[1])],
+    ["unitKerja", row => row[ANTRIAN_UNIT_KERJA_INDEX]],
+    ["tglProses", row => antrianSortDate(row[isAntrianGupKkp(row) ? 14 : 6])],
+    ["drpp", row => isAntrianGupKkp(row) ? null : row[8]],
+    ["spp", row => row[9]],
+    ["spm", row => row[isAntrianGupKkp(row) ? 9 : 10]],
+    ["status", row => row[7]],
+    ["substansi", row => row[ANTRIAN_SUBSTANSI_INDEX]],
+    ["kelengkapan", row => row[ANTRIAN_KELENGKAPAN_INDEX]],
+    ["deadlinePerbaikan", row => antrianSortDate(row[ANTRIAN_REPAIR_DEADLINE_INDEX])],
+    ["statusPerbaikan", antrianRepairLabel],
+]);
+
+// Default and tie order remain latest first. Both routes sort before their page slice.
+const compareAntrianLatest = (a, b) => String(b[1] ?? "").localeCompare(String(a[1] ?? ""));
+function sortAntrianRows(rows, {sortBy, sortDir}) {
+    const getValue = ANTRIAN_SORT_COLUMNS.get(sortBy);
+    if (!getValue || (sortDir !== "asc" && sortDir !== "desc")) return [...rows].sort(compareAntrianLatest);
+
+    const direction = sortDir === "asc" ? 1 : -1;
+    return rows.map(row => {
+        const value = getValue(row);
+        if (typeof value === "number") return {row, key: value};
+        const key = trimmed(value);
+        return {row, key: key === "" || /^[-–—]$/.test(key) ? null : key};
+    }).sort((a, b) => {
+        if (a.key === null || b.key === null) {
+            if (a.key === b.key) return compareAntrianLatest(a.row, b.row);
+            return a.key === null ? 1 : -1;
+        }
+        const order = typeof a.key === "number" && typeof b.key === "number"
+            ? a.key - b.key : ANTRIAN_COLLATOR.compare(a.key, b.key);
+        return order * direction || compareAntrianLatest(a.row, b.row);
+    }).map(({row}) => row);
 }
 
 // The daftar shows both antrian sheets as one list. GUP/PTUP also register a mirror row

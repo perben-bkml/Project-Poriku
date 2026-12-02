@@ -44,6 +44,12 @@ const SUDAH_LEBAR = [6, 8, 20, 11, 13, 24, 24, 42, 16, 24, 13, 13, 46, 46, 60];
 const MONITOR_COLUMNS = [...SUDAH_COLUMNS, DEADLINE, REPAIR_STATUS];
 const MONITOR_HEAD = [...SUDAH_HEAD, ...monitorPjkHead];
 const MONITOR_LEBAR = [...SUDAH_LEBAR.slice(0, -1), 20, 24, 60];
+const DATE_COLUMNS = new Set([1, 11, TANGGAL_SP2D, DEADLINE]);
+const sortType = index => {
+    if (index === DOK_VERIF || index === BUKTI_SETOR) return null;
+    if (DATE_COLUMNS.has(index)) return "date";
+    return index === NOMINAL ? "number" : "text";
+};
 
 // Generation takes 6-8s; the cap stops a wedged job polling forever
 const POLL_INTERVAL_MS = 2000;
@@ -349,6 +355,7 @@ function PengujianPJK(props) {
                     aksiLabel="Verif" aksiTarget="aksi-verif-PJK"
                     tableHead={active.head}
                     tableContent={project(active.rows, active.columns)}
+                    sortTypes={active.columns.map(sortType)}
                     fullContent={active.rows} loading={isLoading}
                     changeComponent={props.changeComponent} aksiData={props.aksiData}/>
             )}

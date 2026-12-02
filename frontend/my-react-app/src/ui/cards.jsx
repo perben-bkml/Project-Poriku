@@ -60,6 +60,7 @@ export function WideTableCard(props) {
                         feature={props.feature !== undefined ? props.feature : (title === "Sudah Verifikasi" ? "SudahVerif" : undefined)}
                         aksiLabel={props.aksiLabel} aksiTarget={props.aksiTarget} loading={props.loading}
                         header={props.tableHead} content={props.tableContent} fullContent={props.fullContent}
+                        sortTypes={props.sortTypes}
                         changeComponent={props.changeComponent} aksiData={props.aksiData}/>
                 </div>
             )}
@@ -79,6 +80,7 @@ WideTableCard.propTypes = {
     loading: PropTypes.bool,
     tableHead: PropTypes.array,
     tableContent: PropTypes.array,
+    sortTypes: PropTypes.arrayOf(PropTypes.oneOf(["date", "number", "text"])),
     fullContent: PropTypes.array,
     changeComponent: PropTypes.func,
     aksiData: PropTypes.func,

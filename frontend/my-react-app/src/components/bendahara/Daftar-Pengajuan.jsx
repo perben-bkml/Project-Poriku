@@ -141,6 +141,7 @@ function DaftarPengajuan(props){
     const [jenis, setJenis] = useState("");
     const [subjenis, setSubjenis] = useState("");
     const [datePrefix, setDatePrefix] = useState("");
+    const [sort, setSort] = useState(null);
     const [kategori, setKategori] = useState(() => {
         const saved = localStorage.getItem(TAB_KEY);
         return TABS.some(tab => tab.kategori === saved) ? saved : TABS[0].kategori;
@@ -211,7 +212,7 @@ function DaftarPengajuan(props){
     // Cached pages render immediately while the current request revalidates them.
     const fetchAntrianData = useCallback(async (page, { quiet = false, signal } = {}) => {
         if (signal?.aborted) return;
-        const key = `${kategori}|${page}|${rowsPerPage}|${datePrefix}|${cariNomor}|${unitKerja}|${jenis}|${subjenis}`;
+        const key = JSON.stringify([kategori, page, rowsPerPage, datePrefix, cariNomor, unitKerja, jenis, subjenis, sort]);
         // A quiet refresh only ever follows a change, and a delete shifts rows across pages
         if (quiet) cacheRef.current.clear();
         const cached = quiet ? null : cacheRef.current.get(key);
@@ -223,6 +224,10 @@ function DaftarPengajuan(props){
         }
 
         const params = { page, limit: rowsPerPage, username: user.name, kategori, cariNomor, unitKerja, jenis, subjenis, pajakDrpp: true };
+        if (sort) {
+            params.sortBy = sort.column;
+            params.sortDir = sort.direction;
+        }
         try {
             const { data } = datePrefix
                 ? await apiClient.get('/bendahara/filter-date', { params: { ...params, datePrefix }, signal })
@@ -259,7 +264,7 @@ function DaftarPengajuan(props){
         } finally {
             if (!signal?.aborted) setIsLoading(false);
         }
-    }, [datePrefix, rowsPerPage, kategori, user.name, cariNomor, unitKerja, jenis, subjenis, showAlert, applyResult]);
+    }, [datePrefix, rowsPerPage, kategori, user.name, cariNomor, unitKerja, jenis, subjenis, sort, showAlert, applyResult]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -299,14 +304,23 @@ function DaftarPengajuan(props){
     // Handling Pagination Change
     const handlePaginationChange = useCallback((event, value) => setCurrentPage(value), []);
 
+    const changeSort = useCallback(column => {
+        setSort(current => {
+            if (current?.column !== column) return {column, direction: "asc"};
+            return current.direction === "asc" ? {column, direction: "desc"} : null;
+        });
+        setCurrentPage(1);
+    }, []);
+
     const selectTab = useCallback((value) => {
         setPajakDetailKey(null);
+        if (value !== kategori) setSort(null);
         setKategori(value);
         setJenis("");
         setSubjenis("");
         localStorage.setItem(TAB_KEY, value);
         setCurrentPage(1);
-    }, []);
+    }, [kategori]);
 
     const handleRowsPerPageChange = useCallback((value) => {
         setRowsPerPage(value);
@@ -458,7 +472,10 @@ function DaftarPengajuan(props){
                 })}
             </div>
             <TableDaftarPengajuan
+                key={`${kategori}|${isAdmin}`}
                 rows={rows}
+                sort={sort}
+                onSort={changeSort}
                 summaryColumns={kategori === "perbaikan-pjk" ? CORRECTION_COLUMNS : undefined}
                 jenisColumns={isAdmin ? UNIT_KERJA_COLUMN : NO_COLUMN}
                 extraColumns={EXTRA_COLUMNS[isPajakTab ? "gup" : kategori]}

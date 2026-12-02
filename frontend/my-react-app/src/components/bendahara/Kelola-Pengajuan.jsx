@@ -59,6 +59,8 @@ const SECTIONS = [
 ];
 
 const TAB_KEY = 'kelolaTabBendahara';
+const DATE_COLUMNS = new Set([1, 5, 6, 14, 15]);
+const sortType = index => DATE_COLUMNS.has(index) ? "date" : index === 4 ? "number" : "text";
 
 function KelolaPengajuan(props) {
     const [data, setData] = useState([]);
@@ -189,6 +191,7 @@ function KelolaPengajuan(props) {
                     tableKey={active.monthFilter ? month : undefined}
                     toolbar={active.monthFilter ? monthFilter : undefined}
                     tableContent={table.rows.map(row => table.columns.map(index => row[index]))}
+                    sortTypes={table.columns.map(sortType)}
                     fullContent={table.rows} loading={activeLoading}
                     emptyContent={!activeLoading && table.rows.length === 0
                         ? (active.monthFilter && monthError ? monthLoadError : <p className="kelola-empty">{table.empty}</p>)

@@ -41,7 +41,6 @@ const EXTRA_COLUMNS = {
 };
 
 const CORRECTION_COLUMNS = [
-    { label: "No.", field: "id" },
     { label: "Jenis", field: "jenis" },
     { label: "Nominal", field: "nominal", numeric: true },
     { label: "Substansi", field: "substansi" },

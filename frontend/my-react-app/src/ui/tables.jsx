@@ -1246,9 +1246,6 @@ const DAFTAR_DETAIL_FIELDS = [
     { key: "selesaiVerif", label: "Selesai Verifikasi" },
 ];
 
-// toggle, No., Jenis, Nominal, Tgl. Antri, Status, Aksi - the rest are per tab or per role
-const DAFTAR_FIXED_COLUMNS = 7;
-
 function DaftarBerkas({ label, url, pending }) {
     if (pending) return <span className="dp-file dp-file-pending">{label} · sedang dibuat…</span>;
     if (!url) return <span className="dp-file dp-file-empty">{label} · —</span>;
@@ -1265,11 +1262,10 @@ DaftarBerkas.propTypes = {
     pending: PropTypes.bool,
 };
 
-const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, hiddenDetail, onView, onViewPajak, onEdit, onDelete }) {
+const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, span, hiddenDetail, onView, onViewPajak, onEdit, onDelete }) {
     const [open, setOpen] = useState(false);
     const status = daftarStatusStyle(row.status);
-    const promoted = [...jenisColumns, ...extraColumns].map(column => column.field);
-    const span = DAFTAR_FIXED_COLUMNS + jenisColumns.length + extraColumns.length;
+    const promoted = (summaryColumns ?? extraColumns).map(column => column.field);
     const taxStatus = daftarStatusStyle("Ada Masalah");
     const taxWarning = row.masalahPajakDrpp?.length > 0 && (
         <div className="dp-tax-warning">
@@ -1283,6 +1279,13 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
     return (
         <Fragment>
             <tr className={`dp-row${open ? " dp-row-open" : ""}`}>
+                <td className="dp-cell-toggle">
+                    <IconButton size="small" aria-label={open ? "Tutup rincian" : "Lihat rincian"}
+                        aria-expanded={open} onClick={() => setOpen(value => !value)}>
+                        {open ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
+                    </IconButton>
+                </td>
+                <td><span className="dp-id">{row.id}</span></td>
                 {summaryColumns ? summaryColumns.map(column => (
                     <td key={column.field} className={column.numeric ? "dp-num dp-cell-nominal" : column.field === "jenis" ? "dp-cell-jenis" : undefined}>
                         {column.field === "statusPerbaikan"
@@ -1294,13 +1297,6 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                         {column.field === "statusPerbaikan" && taxWarning}
                     </td>
                 )) : <>
-                <td className="dp-cell-toggle">
-                    <IconButton size="small" aria-label={open ? "Tutup rincian" : "Lihat rincian"}
-                        aria-expanded={open} onClick={() => setOpen(value => !value)}>
-                        {open ? <KeyboardArrowUpIcon fontSize="small" /> : <KeyboardArrowDownIcon fontSize="small" />}
-                    </IconButton>
-                </td>
-                <td><span className="dp-id">{row.id}</span></td>
                 <td className="dp-cell-jenis">{row.jenis}</td>
                 {jenisColumns.map(column => <td key={column.field}>{dash(row[column.field])}</td>)}
                 <td className="dp-num dp-cell-nominal">{dash(row.nominal)}</td>
@@ -1336,7 +1332,7 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                     </div>
                 </td>
             </tr>
-            {!summaryColumns && <tr className="dp-detail-row">
+            <tr className="dp-detail-row">
                 <td className="dp-detail-cell" colSpan={span}>
                     <Collapse in={open} timeout={160} unmountOnExit>
                         <div className="dp-detail">
@@ -1364,7 +1360,7 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                         </div>
                     </Collapse>
                 </td>
-            </tr>}
+            </tr>
         </Fragment>
     );
 });
@@ -1375,6 +1371,7 @@ DaftarRow.propTypes = {
     extraColumns: PropTypes.array.isRequired,
     hiddenDetail: PropTypes.array.isRequired,
     summaryColumns: PropTypes.array,
+    span: PropTypes.number.isRequired,
     onView: PropTypes.func.isRequired,
     onViewPajak: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
@@ -1385,17 +1382,19 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
                                        onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, sort, onSort,
                                        emptyMessage = "Belum ada pengajuan." }) {
-    const span = summaryColumns ? summaryColumns.length + 1 : DAFTAR_FIXED_COLUMNS + jenisColumns.length + extraColumns.length;
     const {headerRef, lockWidths, layout, columns} = useSortColumnWidths();
-    const sortableColumns = summaryColumns || [
+    const sortableColumns = [
         {label: "No.", field: "id"},
-        {label: "Jenis", field: "jenis"},
-        ...jenisColumns,
-        {label: "Nominal", field: "nominal", numeric: true},
-        {label: "Tgl. Antri", field: "tglAjuan"},
-        ...extraColumns,
-        {label: "Status", field: "status"},
+        ...(summaryColumns ?? [
+            {label: "Jenis", field: "jenis"},
+            ...jenisColumns,
+            {label: "Nominal", field: "nominal", numeric: true},
+            {label: "Tgl. Antri", field: "tglAjuan"},
+            ...extraColumns,
+            {label: "Status", field: "status"},
+        ]),
     ];
+    const span = sortableColumns.length + 2; // Rincian and Aksi
     return (
         <div className="dp-table-card">
             <div className="dp-toolbar">
@@ -1414,7 +1413,7 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                     {columns}
                     <thead>
                         <tr ref={headerRef}>
-                            {!summaryColumns && <th className="dp-cell-toggle"><span className="dp-sr-only">Rincian</span></th>}
+                            <th className="dp-cell-toggle"><span className="dp-sr-only">Rincian</span></th>
                             {sortableColumns.map(({field, label, numeric}) => {
                                 const direction = sort?.column === field ? sort.direction : undefined;
                                 const ariaSort = direction && (direction === "asc" ? "ascending" : "descending");
@@ -1436,7 +1435,7 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                                 ? <tr><td colSpan={span} className="dp-placeholder dp-empty">{emptyMessage}</td></tr>
                                 : rows.map(row => (
                                     <DaftarRow key={row.key} row={row} jenisColumns={jenisColumns} extraColumns={extraColumns}
-                                        summaryColumns={summaryColumns}
+                                        summaryColumns={summaryColumns} span={span}
                                         hiddenDetail={hiddenDetail} onView={onView} onViewPajak={onViewPajak} onEdit={onEdit} onDelete={onDelete} />
                                 ))}
                     </tbody>

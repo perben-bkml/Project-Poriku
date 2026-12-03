@@ -191,8 +191,8 @@ export default function MonitoringDrpp(props) {
                 ))}
             </div>
             <div className="bg-card">
-                <div className="pengajuan-filter">
-                    <div className="bar-cari filter-bar-fields" role="group" aria-label="Filter Monitoring DRPP">
+                <div className="pengajuan-filter drpp-filter-panel">
+                    <div className="drpp-filter-grid" role="group" aria-label="Filter Monitoring DRPP">
                         {FILTER_SELECTS.map(({ name, label, options }) => (
                             <div className="filter-bar-field" key={name}>
                                 <label htmlFor={`drpp-filter-${name}`}>{label}</label>
@@ -208,9 +208,9 @@ export default function MonitoringDrpp(props) {
                         ))}
                     </div>
                     <form className="bar-cari drpp-search" onSubmit={handleCariSearch} aria-label="Cari Monitoring DRPP">
-                        <span>Cari</span>
+                        <span className="drpp-search-label">Cari</span>
                         {CARI_INPUTS.map(({ name, type, inputMode, placeholder }) => (
-                            <input key={name} className="type-btn bar-cari-nomor" type={type} inputMode={inputMode}
+                            <input key={name} className="type-btn" type={type} inputMode={inputMode}
                                    name={name} value={cariInput[name]} placeholder={placeholder}
                                    aria-label={placeholder.replace("...", "")}
                                    onWheel={event => event.currentTarget.blur()} onChange={handleCariChange}/>

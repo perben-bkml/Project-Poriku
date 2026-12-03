@@ -113,6 +113,7 @@ const jenisValueFromLabel = (label) => {
 };
 
 //For Kelola-Pengajuan.jsx
+export const adminPengubahHead = "Admin";
 const headData1 = ["No.", "Timestamp", "Nama", "Jenis", "Nominal", "Req. Tanggal", "Unit Kerja", "Status"];
 const headData2 = ["No.", "Timestamp", "Nama", "Jenis", "Nominal", "Tanggal Verifikasi", "Tanggal Acc.", "Pajak", "Anggaran", "Unit Kerja", "Status"];
 const headData3 = ["No.", "Nama", "Jenis", "Nominal", "Tanggal Acc.", "Unit Kerja", "Status"];
@@ -163,7 +164,7 @@ export const pjkRepairStatusLabel = value => ({
 const drppHeadData = ["No.", "Tanggal", "Satker", "DRPP", "SPM", "Nominal", "Pungut Pajak", "Setor Pajak", "Jenis Tagihan"]
 
 //For Monitoring-Drpp.jsx
-const placeholderTable = ["No.", "ID Number", "Tanggal", "Satker", "DRPP", "SPM", "Nominal", "Bukti Setor", "Pungut Pajak", "Setor Pajak", "Jenis Tagihan" ]
+const placeholderTable = ["No.", "ID Number", "Tanggal", "Satker", "DRPP", "SPM", "Nominal", "Bukti Setor", "Pungut Pajak", "Setor Pajak", "Jenis Tagihan", adminPengubahHead];
 
 const spmKey = (value) => String(value ?? "").replace(/\D/g, "").replace(/^0+/, "");
 const buktiSetorLabel = (entry) =>

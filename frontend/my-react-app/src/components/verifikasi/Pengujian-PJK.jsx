@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import apiClient from '../../lib/apiClient';
 import PropTypes from "prop-types";
 import { WideTableCard } from '../../ui/cards.jsx';
-import { pjkHeadData, pjkHeadDataMulai, formatNomorSpp, spmKey, STATUS_DIPERBAIKI, jenisPengajuan, jenisValueFromLabel, subjenisPengajuan, pjkStatusOptions, pjkKelengkapanOptions, monitorPjkHead, pjkRepairStatusLabel, PJK_OVERDUE_STATUS, pjkMonitorStatusOptions, daftarStatusStyle, buktiSetorLabel } from "../bendahara/head-data.js";
+import { adminPengubahHead, pjkHeadData, pjkHeadDataMulai, formatNomorSpp, spmKey, STATUS_DIPERBAIKI, jenisPengajuan, jenisValueFromLabel, subjenisPengajuan, pjkStatusOptions, pjkKelengkapanOptions, monitorPjkHead, pjkRepairStatusLabel, PJK_OVERDUE_STATUS, pjkMonitorStatusOptions, daftarStatusStyle, buktiSetorLabel } from "../bendahara/head-data.js";
 import { userSatkerNames } from "./head-data.js";
 import { unduhExcel, selAngka, selTeks } from "../../lib/excel.js";
 import { PopupAlert } from "../../ui/Popup.jsx";
@@ -19,6 +19,7 @@ const SUBJENIS = 20;
 const DEADLINE = 21, REPAIR_STATUS = 22;
 // Appended after the correction link (23), evaluated with the server's Jakarta date.
 const REPAIR_OVERDUE = 24;
+const ADMIN_PENGUBAH = 25;
 const monitorRepairStatus = row => row[REPAIR_OVERDUE] === true ? PJK_OVERDUE_STATUS : pjkRepairStatusLabel(row[REPAIR_STATUS]);
 const INFO_COLUMNS = [0, SOURCE_ID, 1, 6, 2, 3, SUBJENIS, 4, 8, 9, 10];
 const MULAI_COLUMNS = [...INFO_COLUMNS, 11];
@@ -30,7 +31,7 @@ const UNIT_KERJA = 8;
 const CATATAN = 13;
 const SPM = 7;
 // Virtual table column resolved from the shared Pembayaran BP lookup, not a sheet index.
-const BUKTI_SETOR = 25;
+const BUKTI_SETOR = 26;
 
 // Informasi Pengajuan has nothing verified yet, so it is the one section without the link
 const DOK_HEAD = "Dok. Verifikasi";
@@ -40,10 +41,10 @@ const MULAI_DOK_COLUMNS = [...MULAI_COLUMNS, DOK_VERIF];
 const SPP_AT = INFO_COLUMNS.indexOf(SPP) + 1;
 const SUDAH_COLUMNS = [...INFO_DOK_COLUMNS.slice(0, SPP_AT), TANGGAL_SP2D, ...INFO_DOK_COLUMNS.slice(SPP_AT), BUKTI_SETOR];
 const SUDAH_HEAD = [...pjkHeadData.slice(0, SPP_AT), "Tanggal SP2D", ...pjkHeadData.slice(SPP_AT), DOK_HEAD, "Bukti Bayar"];
-const SUDAH_LEBAR = [6, 8, 20, 11, 13, 24, 24, 42, 16, 24, 13, 13, 46, 46, 60];
+const SUDAH_LEBAR = [6, 8, 20, 11, 13, 24, 24, 42, 16, 24, 13, 13, 46, 46];
 const MONITOR_COLUMNS = [...SUDAH_COLUMNS, DEADLINE, REPAIR_STATUS];
 const MONITOR_HEAD = [...SUDAH_HEAD, ...monitorPjkHead];
-const MONITOR_LEBAR = [...SUDAH_LEBAR.slice(0, -1), 20, 24, 60];
+const MONITOR_LEBAR = [...SUDAH_LEBAR, 20, 24];
 const DATE_COLUMNS = new Set([1, 11, TANGGAL_SP2D, DEADLINE]);
 const sortType = index => {
     if (index === DOK_VERIF || index === BUKTI_SETOR) return null;
@@ -195,7 +196,11 @@ function PengujianPJK(props) {
             {title: "Monitor PJK", head: MONITOR_HEAD, columns: MONITOR_COLUMNS, cari: true,
                 rows: filterRows(sections[3] || []), lebar: MONITOR_LEBAR,
                 empty: "Tidak ada PJK yang sudah SP2D dengan status OK Catatan.", unduh: true},
-        ];
+        ].map(table => ({
+            ...table,
+            head: [...table.head, adminPengubahHead],
+            columns: [...table.columns, ADMIN_PENGUBAH],
+        }));
     }, [sections, cariNomor, unitKerja, jenis, subjenis, substansiFilter, kelengkapanFilter]);
 
     const active = tables.find(table => table.title === activeTitle) || tables[0];
@@ -226,7 +231,7 @@ function PengujianPJK(props) {
             const tanggal = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
                 .map(part => String(part).padStart(2, "0")).join("-");
             const title = active.title.endsWith("PJK") ? active.title : `${active.title} PJK`;
-            await unduhExcel(`${title} ${tanggal}.xlsx`, [...active.head, "Catatan"], baris, active.lebar || SUDAH_LEBAR);
+            await unduhExcel(`${title} ${tanggal}.xlsx`, [...active.head, "Catatan"], baris, [...(active.lebar || SUDAH_LEBAR), 24, 60]);
         } catch (error) {
             console.error("Gagal membuat file Excel", error);
         } finally {

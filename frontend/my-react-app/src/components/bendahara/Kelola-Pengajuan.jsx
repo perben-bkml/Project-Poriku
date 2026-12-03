@@ -3,7 +3,7 @@ import apiClient from '../../lib/apiClient';
 //Import components
 import { WideTableCard } from '../../ui/cards.jsx';
 import BatasGup from './Batas-Gup.jsx';
-import { headData1, headData2, headData3, headData4, headDataPjk, monthNames, STATUS_DIPERBAIKI } from './head-data.js';
+import { adminPengubahHead, headData1, headData2, headData3, headData4, headDataPjk, monthNames, STATUS_DIPERBAIKI } from './head-data.js';
 import PropTypes from "prop-types";
 
 // Pajak (12) or Anggaran (13) answered with anything but OK - the bendahara flagged
@@ -16,6 +16,7 @@ const bermasalah = row => [row[12], row[13]]
 // saved a change since the bendahara's last verdict, so the row is waiting on a second look
 // rather than on the satker.
 const PERBAIKAN = 20;
+const ADMIN_PENGUBAH = 23;
 const diperbaiki = row => bermasalah(row) && String(row[PERBAIKAN] ?? "").trim() !== "";
 
 // Each tab groups the original per-status tables it used to show as its own always-visible
@@ -109,6 +110,8 @@ function KelolaPengajuan(props) {
         const filtered = section.monthFilter && month;
         const tables = section.tables.map(table => ({
             ...table,
+            head: [...table.head, adminPengubahHead],
+            columns: [...table.columns, ADMIN_PENGUBAH],
             rows: filtered
                 ? (monthResult?.month === month ? monthResult.rows : [])
                 : table.source(data) || [],

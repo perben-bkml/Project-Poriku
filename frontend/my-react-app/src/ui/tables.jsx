@@ -705,7 +705,7 @@ export function TableKelola(props) {
                 { props.feature === "SudahVerif" &&
                 <TableFooter>
                     <TableRow>
-                        <TableCell colSpan={props.header ? props.header.length : 1}
+                        <TableCell colSpan={headLabels.length + (gayaDaftar ? 1 : 0)}
                                    sx={{ ...BODY_CELL, backgroundColor: "var(--theme-fill-f4f7fb, #F4F7FB)" }}>
                             <strong>Total yang dipilih: {numberFormats(sudahVerifSum)}</strong>
                         </TableCell>

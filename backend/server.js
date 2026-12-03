@@ -1288,6 +1288,7 @@ const AJUAN_FLOWS = {
         antrianLastColumn: "T",
         // Past the canonical width, so widening the read cannot shift an existing index
         perbaikanColumn: "U",
+        adminPengubahColumn: "V",
         tableColumnCount: 22,
         hasRequestTanggal: true,
         antrianMap: null, // already the canonical layout
@@ -1323,6 +1324,7 @@ const AJUAN_FLOWS = {
         deadlineColumn: "U",
         repairStatusColumn: "V",
         repairUploadColumn: "W",
+        adminPengubahColumn: "X",
         // canonical index ('Write Antrian' layout) -> column on this sheet
         antrianMap: { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 7: 5, 9: 6, 10: 7, 11: 8, 14: 11, 15: 12, 16: 13, 19: 14 },
     },
@@ -1403,7 +1405,7 @@ async function ensurePjkMonitorColumns(spreadsheetId) {
     }));
     const sheet = response.data.sheets?.find(item => item.properties.title === flow.antrianSheet);
     if (!sheet) throw new Error("Sheet antrian verifikasi tidak ditemukan.");
-    const required = flow.repairUploadColumn.charCodeAt(0) - 64;
+    const required = flow.adminPengubahColumn.charCodeAt(0) - 64;
     const count = sheet.properties.gridProperties.columnCount;
     if (count < required) {
         await withBackoff(() => sheets.spreadsheets.batchUpdate({spreadsheetId, requestBody: {requests: [
@@ -2540,6 +2542,13 @@ app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
                 values: [antrianValues]
             }
         ];
+        if (flowConfig.adminPengubahColumn && filled(req.viewer.name)
+            && (ADMIN.includes(req.viewer.role) || req.viewer.role === MASTER_ROLE)) {
+            batchDataUpdates.push({
+                range: `'${flowConfig.antrianSheet}'!${flowConfig.adminPengubahColumn}${antriRow}`,
+                values: [[req.viewer.name]],
+            });
+        }
         if (flowConfig.subjenisColumn) {
             batchDataUpdates.push({ range: `'${flowConfig.antrianSheet}'!${flowConfig.subjenisColumn}${antriRow}`, values: [[subjenis]] });
         }
@@ -2892,13 +2901,19 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
     const selectedYear = getRequestYear(req);
     const isHistoricalYear = selectedYear !== MonthDateFormat.slice(0, 4);
     const datePrefixes = filterMonth ? [`${selectedYear}-${bulan}`] : [MonthDateFormat, PrevMonthDate];
+    const gupFlow = AJUAN_FLOWS.gup;
+    const adminIndex = gupFlow.adminPengubahColumn.charCodeAt(0) - 65;
     const filterByStatus = (rows, status) => {
         const wanted = Array.isArray(status) ? status : [status];
-        return rows.filter(row => wanted.some(value => row.includes(value)));
+        return rows.filter(row => row.slice(0, adminIndex).some(value => wanted.includes(value)));
     };
+    // Keep Tanggal Perbaikan at 20 and the PJK verdicts at 21/22 in the API.
+    const projectRow = (row, [substansi = "", kelengkapan = ""] = []) => [
+        ...row.slice(0, adminIndex), substansi, kelengkapan, row[adminIndex] ?? "",
+    ];
     const completedRows = rows => [
-        filterByStatus(rows, "Sudah Diterbitkan DRPP"),
-        filterByStatus(rows, STATUS_SUDAH_MAJU),
+        filterByStatus(rows, "Sudah Diterbitkan DRPP").map(row => projectRow(row)),
+        filterByStatus(rows, STATUS_SUDAH_MAJU).map(row => projectRow(row)),
     ];
 
       try {
@@ -2906,7 +2921,7 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
 
         // The month picker only uses the completed buckets, which need no PJK mirror data.
         const [response, mirrorResponse] = await Promise.all([
-            readRange(sheets, spreadsheetId, "'Write Antrian'!B:B"),
+            readRange(sheets, spreadsheetId, `'${gupFlow.antrianSheet}'!B:B`),
             filterMonth ? null : readRange(
                 sheets,
                 spreadsheetId,
@@ -2933,7 +2948,7 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
         const maxRow = Math.max(...rowIndices);
 
         const batchGetResponse = await readRange(sheets, spreadsheetId,
-            `'Write Antrian'!A${minRow}:${AJUAN_FLOWS.gup.perbaikanColumn}${maxRow}`);
+            `'${gupFlow.antrianSheet}'!A${minRow}:${gupFlow.adminPengubahColumn}${maxRow}`);
 
         const allRowsData = batchGetResponse.data.values || [];
 
@@ -2942,12 +2957,9 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
             const dataIndex = row.rowIndex - minRow;
             return allRowsData[dataIndex] || [];
         });
-        // A..U: the canonical 20 plus Tanggal Perbaikan, which lands at index 20 and pushes the
-        // PJK verdicts appended below to 21/22
-        const num_Columns = 21;
-        const perbaikanAt = perbaikanIndex(AJUAN_FLOWS.gup);
+        const perbaikanAt = perbaikanIndex(gupFlow);
         rowData = rowData.map(row => {
-            while (row.length < num_Columns) {
+            while (row.length < adminIndex) {
                 row.push("");
             }
             // The same overlay the daftar applies, so a row in the Telah Diperbaiki table cannot
@@ -2989,16 +3001,14 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
             ...rowData.filter(perluTindakan),
         ])];
         const sudahAll = filterByStatus(rowData, STATUS_SUDAH_VERIFIKASI);
-        // Substansi/Kelengkapan appended past the 21 columns read above, so every
-        // index the aksi page reads keeps its meaning
         const menungguPJK = [...sedangAll, ...sudahAll].filter(waitingPjk)
-            .map(row => [...row, ...(pjkByKey.get(mirrorRowKey(row[1], row[2])) || ["", ""])]);
+            .map(row => projectRow(row, pjkByKey.get(mirrorRowKey(row[1], row[2]))));
 
         res.json({ data: [
-            filterByStatus(rowData, "Dalam Antrian"),
-            sedangAll.filter(row => !waitingPjk(row)),
-            sudahAll.filter(row => !waitingPjk(row)),
-            filterByStatus(rowData, "Diajukan Hari Ini"),
+            filterByStatus(rowData, "Dalam Antrian").map(row => projectRow(row)),
+            sedangAll.filter(row => !waitingPjk(row)).map(row => projectRow(row)),
+            sudahAll.filter(row => !waitingPjk(row)).map(row => projectRow(row)),
+            filterByStatus(rowData, "Diajukan Hari Ini").map(row => projectRow(row)),
             ...completedRows(rowData),
             menungguPJK,
         ] });
@@ -3032,7 +3042,7 @@ async function saveAksiPengajuan(req, res) {
                 // Through R: also retain the pre-save SP2D date for contribution adoption.
                 "'Write Antrian'!A:R",
                 `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.antrianLastColumn}`,
-                ...(monitoringDrppData ? ["'Monitoring DRPP'!B:K"] : []),
+                ...(monitoringDrppData ? [`'Monitoring DRPP'!B:${DRPP_ADMIN_COLUMN}`] : []),
             ],
         );
 
@@ -3095,6 +3105,8 @@ async function saveAksiPengajuan(req, res) {
         // documentFieldChanged. The notification below deliberately stays on the verdict alone,
         // which is what it has always fired on.
         const keputusanBaru = verdictChanged || trimmed(catatan) !== trimmed(previousAntrianRow[16]);
+        const { antrianSheet, adminPengubahColumn } = AJUAN_FLOWS.gup;
+        const adminName = req.viewer?.name;
 
         // Update multiple columns in a single request. If tgl_verifikasi exist then don't update tgl mulai verif.
         const updateData = [
@@ -3106,6 +3118,8 @@ async function saveAksiPengajuan(req, res) {
             monitoringDrppData ? [`'Write Antrian'!J${rowIndex}`, spp] : null,
             monitoringDrppData ? [`'Write Antrian'!K${rowIndex}`, spm] : null,
             [`'Write Antrian'!Q${rowIndex}`, catatan],
+            // Keep the name literal in the same USER_ENTERED batch as the action.
+            filled(adminName) ? [`'${antrianSheet}'!${adminPengubahColumn}${rowIndex}`, `'${adminName}`] : null,
             tgl_verifikasi === "" ? [`'Write Antrian'!O${rowIndex}`, ajuanVerifikasiValue]  : null, // Condition for column O
             // Cleared whenever the verdict moves, including back to OK, so Tanggal Perbaikan keeps
             // meaning "edited since this desk last decided" - a row that goes bad a second time
@@ -3203,6 +3217,10 @@ async function saveAksiPengajuan(req, res) {
             // Carry the review with its DRPP when document rows are reordered.
             const rowsToWrite = drppArray.map((drpp, index) => {
                 const existing = drppCounts.get(drpp) === 1 ? existingByDrpp.get(drpp) : null;
+                const jenisLabel = jenis.toUpperCase();
+                const changed = !existing || trimmed(existing[4]) !== spmDrppArray[index]
+                    || trimmed(existing[5]) !== nominalArray[index] || trimmed(existing[8]) !== jenisLabel;
+                const previousAdmin = existing?.[DRPP_ADMIN_INDEX - 1] ?? ""; // Range starts at B.
                 return [
                     trans_id,
                     existing?.[1] || getFormattedDate().fullDateFormat,
@@ -3212,8 +3230,9 @@ async function saveAksiPengajuan(req, res) {
                     nominalArray[index],
                     existing?.[6] || "Belum",
                     existing?.[7] || "Belum",
-                    jenis.toUpperCase(),
+                    jenisLabel,
                     existing?.[9] || "",
+                    changed && filled(adminName) ? adminName : previousAdmin,
                 ];
             });
 
@@ -3273,14 +3292,14 @@ async function saveAksiPengajuan(req, res) {
 
                 // Nothing is left to write once every row has been deleted above
                 if (newRowCount > 0) {
-                    const targetRange = `Monitoring DRPP!B${existingStartRow}:K${existingStartRow + newRowCount - 1}`;
+                    const targetRange = `Monitoring DRPP!B${existingStartRow}:${DRPP_ADMIN_COLUMN}${existingStartRow + newRowCount - 1}`;
                     await writeRange(sheets, spreadsheetId, targetRange, rowsToWrite, "RAW");
                 }
 
             } else if (newRowCount > 0) {
                 // If trans_id doesn't exist, append new rows with backoff
                 const lastFilledRow = monitoringRows.length + 1;
-                const targetRange = `Monitoring DRPP!B${lastFilledRow}:K${lastFilledRow + newRowCount - 1}`;
+                const targetRange = `Monitoring DRPP!B${lastFilledRow}:${DRPP_ADMIN_COLUMN}${lastFilledRow + newRowCount - 1}`;
                 await writeRange(sheets, spreadsheetId, targetRange, rowsToWrite, "RAW");
             }
         }
@@ -3419,6 +3438,18 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
 });
 
 //Monitoring DRPP component handlers
+const DRPP_ADMIN_COLUMN = "L";
+const DRPP_ADMIN_INDEX = DRPP_ADMIN_COLUMN.charCodeAt(0) - 65;
+const DRPP_NOTE_INDEX = 10;
+
+function projectDrppRows(rows) {
+    const fullData = rows.map(row => Array.from({ length: DRPP_ADMIN_INDEX + 1 }, (_, index) => row[index] ?? ""));
+    return {
+        data: fullData.map(row => [...row.slice(0, DRPP_NOTE_INDEX), row[DRPP_ADMIN_INDEX]]),
+        fullData,
+    };
+}
+
 // 'Write Table' is block structured: each transaksi opens with a header row carrying
 // "Nomor SPBY" in D and "TRANS_ID:nn" in X, its data rows follow beneath. These three
 // fields are free text, so one term can match many blocks - unlike the SPM/DRPP numbers,
@@ -3511,9 +3542,7 @@ function drppRowsForTransIds(totalRows, transIds) {
     const rows = [];
     totalRows.forEach((row, index) => {
         if (index + 1 < 3 || !transIds.has(trimmed(row[1]))) return;
-        const values = [...row];
-        while (values.length < 11) values.push("");
-        rows.push({ values, rowIndex: index + 1 });
+        rows.push({ values: row, rowIndex: index + 1 });
     });
     return rows.sort((a, b) => b.rowIndex - a.rowIndex).map(row => row.values);
 }
@@ -3538,7 +3567,7 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
         }
 
         // Fetch total rows based on A column with backoff
-        const getAllRowsResponse = await readRange(sheets, spreadsheetId, "'Monitoring DRPP'!A:K");
+        const getAllRowsResponse = await readRange(sheets, spreadsheetId, `'Monitoring DRPP'!A:${DRPP_ADMIN_COLUMN}`);
 
         const totalRows = getAllRowsResponse.data.values || [];
         const totalRowCount = totalRows.length;
@@ -3631,25 +3660,10 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const visibleMatchedRows = matchedRows.filter(row => row.rowIndex >= 3);
 
                 if (visibleMatchedRows.length > 0) {
-                    const resultData = visibleMatchedRows.map(row => {
-                        const values = [...row.data];
-                        while (values.length < 11) {
-                            values.push("");
-                        }
-                        return values.slice(0, -1); // Remove last column like paginatedSlicedDRPP
-                    });
-                    
-                    return res.json({ 
-                        data: resultData, 
-                        realAllDRPPRows: visibleMatchedRows.length, 
-                        countData: countData,
-                        fullData: visibleMatchedRows.map(row => {
-                            const values = [...row.data];
-                            while (values.length < 11) {
-                                values.push("");
-                            }
-                            return values;
-                        })
+                    return res.json({
+                        ...projectDrppRows(visibleMatchedRows.map(row => row.data)),
+                        realAllDRPPRows: visibleMatchedRows.length,
+                        countData,
                     });
                 } else {
                     return res.json({ 
@@ -3738,25 +3752,10 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const visibleMatchedDrppRows = matchedDrppRows.filter(row => row.rowIndex >= 3);
 
                 if (visibleMatchedDrppRows.length > 0) {
-                    const resultData = visibleMatchedDrppRows.map(row => {
-                        const values = [...row.data];
-                        while (values.length < 11) {
-                            values.push("");
-                        }
-                        return values.slice(0, -1); // Remove last column like paginatedSlicedDRPP
-                    });
-                    
-                    return res.json({ 
-                        data: resultData, 
-                        realAllDRPPRows: visibleMatchedDrppRows.length, 
-                        countData: countData,
-                        fullData: visibleMatchedDrppRows.map(row => {
-                            const values = [...row.data];
-                            while (values.length < 11) {
-                                values.push("");
-                            }
-                            return values;
-                        })
+                    return res.json({
+                        ...projectDrppRows(visibleMatchedDrppRows.map(row => row.data)),
+                        realAllDRPPRows: visibleMatchedDrppRows.length,
+                        countData,
                     });
                 } else {
                     return res.json({ 
@@ -3788,25 +3787,10 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const drppMatchedRows = matchedRow.filter(row => row.rowIndex >= 3);
 
                 if (drppMatchedRows.length > 0) {
-                    const resultData = drppMatchedRows.map(row => {
-                        const values = [...row.data];
-                        while (values.length < 11) {
-                            values.push("");
-                        }
-                        return values.slice(0, -1); // Remove last column like paginatedSlicedDRPP
-                    });
-
                     return res.json({
-                        data: resultData,
+                        ...projectDrppRows(drppMatchedRows.map(row => row.data)),
                         realAllDRPPRows: drppMatchedRows.length,
-                        countData: countData,
-                        fullData: drppMatchedRows.map(row => {
-                            const values = [...row.data];
-                            while (values.length < 11) {
-                                values.push("");
-                            }
-                            return values;
-                        })
+                        countData,
                     });
                 } else {
                     return res.json({
@@ -3905,25 +3889,10 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const visibleMatchedDrppRows = matchedDrppRows.filter(row => row.rowIndex >= 3);
 
                 if (visibleMatchedDrppRows.length > 0) {
-                    const resultData = visibleMatchedDrppRows.map(row => {
-                        const values = [...row.data];
-                        while (values.length < 11) {
-                            values.push("");
-                        }
-                        return values.slice(0, -1); // Remove last column like paginatedSlicedDRPP
-                    });
-
                     return res.json({
-                        data: resultData,
+                        ...projectDrppRows(visibleMatchedDrppRows.map(row => row.data)),
                         realAllDRPPRows: visibleMatchedDrppRows.length,
-                        countData: countData,
-                        fullData: visibleMatchedDrppRows.map(row => {
-                            const values = [...row.data];
-                            while (values.length < 11) {
-                                values.push("");
-                            }
-                            return values;
-                        })
+                        countData,
                     });
                 } else {
                     return res.json({
@@ -3942,10 +3911,9 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const start = (page - 1) * limit;
                 const pageRows = matched.slice(start, start + limit);
                 return res.json({
-                    data: pageRows.map(row => row.slice(0, -1)),
+                    ...projectDrppRows(pageRows),
                     realAllDRPPRows: matched.length,
                     countData,
-                    fullData: pageRows,
                 });
             }
         }
@@ -3973,25 +3941,15 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
             const maxRow = Math.max(...rowIndices);
 
             // Fetch continuous range with backoff
-            const getDRPPResponses = await readRange(sheets, spreadsheetId, `'Monitoring DRPP'!A${minRow}:K${maxRow}`);
+            const getDRPPResponses = await readRange(sheets, spreadsheetId, `'Monitoring DRPP'!A${minRow}:${DRPP_ADMIN_COLUMN}${maxRow}`);
 
             const allRowsData = getDRPPResponses.data.values || [];
 
             // Extract only the rows we need based on rowIndex
-            paginatedDRPP = paginatedRows.map(row => {
-                const dataIndex = row.rowIndex - minRow;
-                const values = allRowsData[dataIndex] || [];
-                while (values.length < 11) {
-                    values.push("");
-                }
-                return values;
-            });
+            paginatedDRPP = paginatedRows.map(row => allRowsData[row.rowIndex - minRow] || []);
         }
 
-        const paginatedSlicedDRPP = paginatedDRPP.map(row => row.slice(0, -1))
-
-
-        res.json({ data: paginatedSlicedDRPP, realAllDRPPRows: paginatedDRPPLength, countData: countData, fullData: paginatedDRPP });
+        res.json({ ...projectDrppRows(paginatedDRPP), realAllDRPPRows: paginatedDRPPLength, countData });
 
     } catch (error) {
         console.error("Error in /bendahara/monitoring-drpp:", error);
@@ -4033,6 +3991,7 @@ async function saveAksiDrpp(req, res) {
     const {numbers, pajakStatus, colorData} = req.body;
     const hasProblem = statusPajakBermasalah(pajakStatus?.pungutan, pajakStatus?.setoran);
     const catatan = trimmed(pajakStatus?.catatan);
+    const adminName = req.viewer?.name;
     if (hasProblem && !catatan) {
         return res.status(400).json({ message: "Isi Catatan Pemeriksaan sebelum menyimpan masalah pajak." });
     }
@@ -4042,7 +4001,7 @@ async function saveAksiDrpp(req, res) {
             sheets,
             spreadsheetId,
             [
-                "'Monitoring DRPP'!A3:I",   // Range to update DRPP status. A3:I so satker (D) and the pre-update pungut/setor (H/I) are available for the notification check
+                "'Monitoring DRPP'!A3:K",   // Includes pre-save tax statuses and the shared inspection note
                 "'Write Table'!X:X",        // Range to update colored row status
             ],
         );
@@ -4082,16 +4041,19 @@ async function saveAksiDrpp(req, res) {
             console.log(`Keyword "${colorData}" tidak ditemukan.`);
         }
 
-        // Prepare batch update data
+        const noteValues = filled(adminName) ? [catatan, adminName] : [catatan];
+        const noteColEnd = noteValues.length === 2 ? DRPP_ADMIN_COLUMN : "K";
+        const noteUpdate = rowNum => ({
+            range: `'Monitoring DRPP'!K${rowNum}:${noteColEnd}${rowNum}`,
+            values: [noteValues],
+        });
+
         const updateData = [
             {
                 range: `'Monitoring DRPP'!H${trackedRowNum}:I${trackedRowNum}`,
                 values: [[pajakStatus.pungutan || "", pajakStatus.setoran || ""]],
             },
-            {
-                range: `'Monitoring DRPP'!K${trackedRowNum}:K${trackedRowNum}`,
-                values: [[catatan]],
-            },
+            noteUpdate(trackedRowNum),
             {
                 range: `'Write Table'!W${foundRow}`,
                 values: colorData.data,
@@ -4103,7 +4065,7 @@ async function saveAksiDrpp(req, res) {
             totalRows.forEach((row, index) => {
                 const rowNum = index + 3;
                 if (rowNum === trackedRowNum || trimmed(row[5]) !== spmNumber || normalizeSatker(row[3]) !== satker) return;
-                updateData.push({ range: `'Monitoring DRPP'!K${rowNum}:K${rowNum}`, values: [[catatan]] });
+                if (String(row[DRPP_NOTE_INDEX] ?? "") !== catatan) updateData.push(noteUpdate(rowNum));
             });
         }
 
@@ -4517,14 +4479,15 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
             sheets,
             spreadsheetId,
             [
-                `'${verifFlow.antrianSheet}'!A3:${verifFlow.repairUploadColumn}`,
+                `'${verifFlow.antrianSheet}'!A3:${verifFlow.adminPengubahColumn}`,
                 `'${AJUAN_FLOWS.gup.antrianSheet}'!A:C`,
-                `'${verifFlow.antrianSheet}'!${verifFlow.deadlineColumn}2:${verifFlow.repairUploadColumn}2`,
+                `'${verifFlow.antrianSheet}'!${verifFlow.deadlineColumn}2:${verifFlow.adminPengubahColumn}2`,
             ],
         );
 
         const deadlineIndex = verifFlow.deadlineColumn.charCodeAt(0) - 65;
         const repairStatusIndex = verifFlow.repairStatusColumn.charCodeAt(0) - 65;
+        const adminIndex = verifFlow.adminPengubahColumn.charCodeAt(0) - 65;
         const rawRows = (response.data.valueRanges[0].values || []).map(row => [...row]);
         const writes = missingPjkSpmWrites(rawRows, {
             sheet: verifFlow.antrianSheet, sppColumn: verifFlow.pjk.spp, spmColumn: verifFlow.pjk.spm,
@@ -4534,7 +4497,7 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
         });
         const headers = response.data.valueRanges[2]?.values?.[0] || [];
         [[verifFlow.deadlineColumn, "Deadline Perbaikan"], [verifFlow.repairStatusColumn, "Status Perbaikan"],
-            [verifFlow.repairUploadColumn, "Perbaikan PJK"]]
+            [verifFlow.repairUploadColumn, "Perbaikan PJK"], [verifFlow.adminPengubahColumn, "Admin Pengubah"]]
             .forEach(([column, label], index) => {
                 if (!filled(headers[index])) writes.push({range: `'${verifFlow.antrianSheet}'!${column}2`, values: [[label]]});
             });
@@ -4570,7 +4533,7 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
                 const padded = Array.from({ length: width }, (_, i) => row[i] ?? "");
                 return [...padded, sourceId(padded), row[perbaikanAt] ?? "", row[subjenisIndex(verifFlow)] ?? "",
                     row[deadlineIndex] ?? "", row[repairStatusIndex] ?? "", row[verifFlow.repairUploadColumn.charCodeAt(0) - 65] ?? "",
-                    isPjkRepairOverdue(row[deadlineIndex], serverDate)];
+                    isPjkRepairOverdue(row[deadlineIndex], serverDate), row[adminIndex] ?? ""];
             })
             .reverse();
 
@@ -4796,11 +4759,14 @@ app.post("/verifikasi/aksi-pjk", async (req, res) => {
             [previousRow[PJK_COLUMN.catatan], catatan],
         ].some(([before, after]) => trimmed(before) !== trimmed(after));
 
+        const operator = req.viewer.name || "";
         const updates = [
             [`${pjk.selesaiVerif}${rowIndex}`, selesaiValue],
             [`${pjk.substansi}${rowIndex}`, substansi],
             [`${pjk.kelengkapan}${rowIndex}`, kelengkapan],
             [`${pjk.catatan}${rowIndex}`, catatan],
+            // Keep the signed-in name literal in the same USER_ENTERED batch as the verdict.
+            filled(operator) ? [`${verifFlow.adminPengubahColumn}${rowIndex}`, `'${operator}`] : null,
             selesaiValue === "" ? [`${pjk.mulaiVerif}${rowIndex}`, mulaiValue] : null,
             bolehMajuSpm && updateSp2d ? [`${pjk.majuSpm}${rowIndex}`, majuValue] : null,
             // A date here would be coerced to a serial by USER_ENTERED, so only the
@@ -4838,10 +4804,6 @@ app.post("/verifikasi/aksi-pjk", async (req, res) => {
             savedRow[PJK_COLUMN.kelengkapan] = kelengkapan ?? "";
             savedRow[PJK_COLUMN.catatan] = catatan ?? "";
             savedRow[PJK_COLUMN.selesaiVerif] = selesaiValue;
-
-            // Signed in name, not a client supplied one, so the document credits whoever
-            // actually saved this revision. Read now, while the request is still around.
-            const operator = req.viewer.name || "";
 
             // Deliberately not awaited - the verdict is already on the sheet, so half a
             // dozen Drive/Docs round trips have no business holding up the save. Tracked

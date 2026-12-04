@@ -1825,6 +1825,20 @@ input[type="number"]::-webkit-inner-spin-button {
     margin-bottom: 8px;
 }
 
+.docs-pdf {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    margin-bottom: 14px;
+    color: var(--theme-text, #5A6472);
+    font-size: 0.875rem;
+}
+
+.docs-pdf input {
+    max-width: 100%;
+}
+
 .tup-sisa {
     display: flex;
     align-items: baseline;

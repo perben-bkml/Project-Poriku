@@ -40,6 +40,9 @@ function AksiPengajuan(props) {
     const [isCheckingBp, setIsCheckingBp] = useState(false)
     const saving = useRef(false)
     const checking = useRef(false)
+    const readingPdf = useRef(false);
+    const [isReadingPdf, setIsReadingPdf] = useState(false);
+    const [pdfStatus, setPdfStatus] = useState(null);
     //State for aju-verif select
     const [verifValue, setVerifValue] = useState("FALSE")
     const [drppProcess, setDrppProcess] = useState(false)
@@ -185,6 +188,37 @@ function AksiPengajuan(props) {
         setDocumentData(updatedRows);
     }
 
+    async function importDrppPdf(event, index) {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (!file || !docsLoaded || readingPdf.current) return;
+
+        readingPdf.current = true;
+        setIsReadingPdf(true);
+        setPdfStatus({index, message: "Membaca PDF DRPP…"});
+        try {
+            const {readDrppPdf} = await import("../../lib/drppPdf.js");
+            const {drpp, nominal, hasText} = await readDrppPdf(file);
+            if (drpp !== null || nominal !== null) {
+                setDocumentData(rows => rows.map((row, rowIndex) => rowIndex === index ? {
+                    ...row,
+                    drpp: drpp ?? row.drpp,
+                    nominal: nominal === null ? row.nominal : numberFormats(nominal),
+                } : row));
+            }
+            const missing = [drpp === null && "Nomor DRPP", nominal === null && "Jumlah SPP"].filter(Boolean);
+            let message = "Nomor DRPP dan Nominal sudah diisi. Periksa sebelum menyimpan.";
+            if (!hasText) message = "PDF tidak berisi teks yang dapat dibaca. Isi Nomor DRPP dan Nominal secara manual.";
+            else if (missing.length) message = `${missing.join(" dan ")} tidak dapat dipastikan dari PDF. Periksa atau isi secara manual.`;
+            setPdfStatus({index, message});
+        } catch {
+            setPdfStatus({index, message: "PDF DRPP tidak dapat dibaca. Pilih PDF lain atau isi secara manual."});
+        } finally {
+            readingPdf.current = false;
+            setIsReadingPdf(false);
+        }
+    }
+
     function dateDoubleClick(event) {
 
         if (event.name === "tgl_verifikasi") {
@@ -208,6 +242,7 @@ function AksiPengajuan(props) {
     function deleteRow(e) {
         e.preventDefault();
         if (documentData.length === 1) return; // Prevent deleting the last row
+        if (pdfStatus?.index === documentData.length - 1) setPdfStatus(null);
         setDocumentData(prevRows => prevRows.slice(0, -1));
     }
 
@@ -219,7 +254,7 @@ function AksiPengajuan(props) {
             setBpPreview(null);
             return;
         }
-        if (checking.current || saving.current) return;
+        if (checking.current || saving.current || readingPdf.current) return;
 
         // Pembayaran BP preview only for "Buat DRPP" = checked
         if (!drppProcess) {
@@ -357,7 +392,7 @@ function AksiPengajuan(props) {
                 <h2 className="aksi-content-title">Informasi Antrian</h2>
                 <TableInfoAntri header={infoHeadData} body={infoTableData}/>
                 <form>
-                <fieldset className="aksi-pengajuan-fields" disabled={isCheckingBp || isLoading || isPopup}>
+                <fieldset className="aksi-pengajuan-fields" disabled={isCheckingBp || isLoading || isPopup || isReadingPdf}>
                 <div className="aksi-content-label">
                     <label htmlFor="aju-verif">Sedang Di Verifikasi?</label>
                     <select id="aju-verif" className="type-btn" name="ajuan_verifikasi" value={verifValue} onChange={e => handleInputChange(e.target)}>
@@ -414,11 +449,19 @@ function AksiPengajuan(props) {
                         <label htmlFor="spm">Nomor SPM</label>
                     </div>
                 {documentData.map((row, index) => (
-                    <div key={index} className="docs-input">
-                        <input id="drpp" className="docs-btn" type="text" name="drpp" value={row.drpp} onChange={e => handleDocInputChange(e.target, index)}/>
-                        <input id="nominal" className="docs-btn" type="text" name="nominal" value={row.nominal} onChange={e => handleDocInputChange(e.target, index)}/>
-                        <input id="spp" className="docs-btn" type="text" name="spp" value={row.spp} onChange={e => handleDocInputChange(e.target, index)}/>
-                        <input id="spm" className="docs-btn" type="text" name="spm" value={row.spm} onChange={e => handleDocInputChange(e.target, index)}/>
+                    <div key={index}>
+                        <div className="docs-input">
+                            <input id="drpp" className="docs-btn" type="text" name="drpp" value={row.drpp} onChange={e => handleDocInputChange(e.target, index)}/>
+                            <input id="nominal" className="docs-btn" type="text" name="nominal" value={row.nominal} onChange={e => handleDocInputChange(e.target, index)}/>
+                            <input id="spp" className="docs-btn" type="text" name="spp" value={row.spp} onChange={e => handleDocInputChange(e.target, index)}/>
+                            <input id="spm" className="docs-btn" type="text" name="spm" value={row.spm} onChange={e => handleDocInputChange(e.target, index)}/>
+                        </div>
+                        <div className="docs-pdf">
+                            <label htmlFor={`drpp-pdf-${index}`}>PDF DRPP · Baris {index + 1}</label>
+                            <input id={`drpp-pdf-${index}`} type="file" accept=".pdf,application/pdf"
+                                disabled={!docsLoaded} onChange={event => importDrppPdf(event, index)}/>
+                            <span role="status">{pdfStatus?.index === index ? pdfStatus.message : ""}</span>
+                        </div>
                     </div>
                 ))}
                     <div className="docs-rincian">

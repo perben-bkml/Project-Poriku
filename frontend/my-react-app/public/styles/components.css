@@ -1683,6 +1683,21 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 /* Kelola-Pengajuan Table Style */
+.spm-button.kelola-excel-button {
+    flex-shrink: 0;
+    width: auto;
+    min-height: 32px;
+    padding: 0 14px;
+    margin-left: 0;
+}
+
+.spm-button.kelola-excel-button:disabled {
+    opacity: 0.55;
+    box-shadow: none;
+    transform: none;
+    cursor: not-allowed;
+}
+
 .collapsible {
     padding: 15px 45px;
 }

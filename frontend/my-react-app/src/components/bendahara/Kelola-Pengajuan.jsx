@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import apiClient from '../../lib/apiClient';
+import { unduhExcel } from '../../lib/excel.js';
 //Import components
 import { WideTableCard } from '../../ui/cards.jsx';
 import BatasGup from './Batas-Gup.jsx';
@@ -48,8 +49,8 @@ const SECTIONS = [
         {title: "Sudah Verifikasi", head: headData2,
             source: data => data[2], columns: [0, 1, 2, 3, 4, 15, 6, 12, 13, 11, 7],
             empty: "Tidak ada pengajuan yang sudah diverifikasi."},
-        {title: "Ajuan Hari Ini", head: headData3,
-            source: data => data[3], columns: [0, 2, 3, 4, 6, 11, 7],
+        {title: "Ajuan Hari Ini", head: headData3, excel: true,
+            source: ajuanHariIni, columns: [0, 2, 3, 4, 6, 11, 7],
             empty: "Tidak ada pengajuan yang diajukan hari ini."},
     ]},
     {card: "Sudah Diajukan", monthFilter: true, tables: [
@@ -63,12 +64,19 @@ const TAB_KEY = 'kelolaTabBendahara';
 const DATE_COLUMNS = new Set([1, 5, 6, 14, 15]);
 const sortType = index => DATE_COLUMNS.has(index) ? "date" : index === 4 ? "number" : "text";
 
+function ajuanHariIni(data) {
+    return data[3] || [];
+}
+
 function KelolaPengajuan(props) {
     const [data, setData] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [month, setMonth] = useState("");
     const [monthResult, setMonthResult] = useState(null);
     const [retry, setRetry] = useState(0);
+    const [selectedIds, setSelectedIds] = useState(new Set());
+    const [exporting, setExporting] = useState(false);
+    const [exportError, setExportError] = useState("");
     const monthLoading = Boolean(month && monthResult?.month !== month);
     const monthError = monthResult?.month === month && monthResult.error;
     const [activeCard, setActiveCard] = useState(() => localStorage.getItem(TAB_KEY) || "");
@@ -138,6 +146,41 @@ function KelolaPengajuan(props) {
         setMonth(value);
     };
 
+    const selectForExcel = (id, checked) => {
+        setExportError("");
+        setSelectedIds(current => {
+            const next = new Set(current);
+            if (checked) next.add(id);
+            else next.delete(id);
+            return next;
+        });
+    };
+
+    const todayIds = ajuanHariIni(data).map(row => String(row[0] ?? ""));
+    const checkedIds = todayIds.filter(id => selectedIds.has(id));
+    const allChecked = todayIds.length > 0 && checkedIds.length === todayIds.length;
+
+    const selectAllForExcel = (checked) => {
+        setExportError("");
+        setSelectedIds(new Set(checked ? todayIds : []));
+    };
+
+    const buatExcel = async () => {
+        if (!checkedIds.length || exporting) return;
+        setExporting(true);
+        setExportError("");
+        try {
+            const {data: {header, rows}} = await apiClient.post('/bendahara/kelola-ajuan/ekspor-hari-ini', {ids: checkedIds});
+            await unduhExcel("Ajuan Hari Ini.xlsx", header, rows.map(row =>
+                row.map(value => value == null || value === "" ? null : {value}),
+            ));
+        } catch (error) {
+            setExportError(error.response?.data?.error || "Gagal membuat Excel. Coba lagi.");
+        } finally {
+            setExporting(false);
+        }
+    };
+
     const monthFilter = (
         <div className="bar-cari bar-cari-pjk kelola-month-filter">
             <div className="pjk-filter-fields kelola-month-filter-fields">
@@ -192,7 +235,17 @@ function KelolaPengajuan(props) {
             {active.tables.map(table => (
                 <WideTableCard key={table.title} title={table.title} tableHead={table.head}
                     tableKey={active.monthFilter ? month : undefined}
-                    toolbar={active.monthFilter ? monthFilter : undefined}
+                    actions={table.excel && (
+                        <button className="spm-button kelola-excel-button" type="button" disabled={!checkedIds.length || exporting}
+                            onClick={buatExcel}>{exporting ? "Membuat Excel…" : "Buat excel"}</button>
+                    )}
+                    toolbar={active.monthFilter ? monthFilter : table.excel && exportError && (
+                        <p className="kelola-empty" role="alert">{exportError}</p>
+                    )}
+                    rowSelection={table.excel ? {
+                        ids: selectedIds, onChange: selectForExcel, disabled: exporting,
+                        allChecked, partlyChecked: checkedIds.length > 0 && !allChecked, onChangeAll: selectAllForExcel,
+                    } : undefined}
                     tableContent={table.rows.map(row => table.columns.map(index => row[index]))}
                     sortTypes={table.columns.map(sortType)}
                     fullContent={table.rows} loading={activeLoading}

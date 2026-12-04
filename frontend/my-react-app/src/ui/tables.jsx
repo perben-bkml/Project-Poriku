@@ -201,7 +201,7 @@ export function TableKelola(props) {
         };
     }, [tableType, checkedItems.size]);
 
-    const { content, filterActive, filterColumns, sortTypes } = props;
+    const { content, filterActive, filterColumns, sortTypes, rowSelection } = props;
     const visibleRows = useMemo(() => {
         const hasPajak = row => (filterColumns || []).some(column => {
             const value = String(row[column] ?? "").trim();
@@ -284,6 +284,7 @@ export function TableKelola(props) {
 
     // Read here rather than inside Row, whose own props shadow these
     const aksiLabel = props.aksiLabel || "Lihat";
+    const extraColumns = Number(gayaDaftar) + Number(Boolean(rowSelection));
 
     function handleAksiClick(index) {
         const target = props.aksiTarget
@@ -544,6 +545,14 @@ export function TableKelola(props) {
                         </IconButton>
                     </TableCell>
                     : null}
+                    {rowSelection && (
+                        <TableCell align="center" sx={BODY_CELL}>
+                            <Checkbox size="small" checked={rowSelection.ids.has(props.selectionId)}
+                                disabled={rowSelection.disabled}
+                                inputProps={{"aria-label": `Pilih pengajuan ${props.selectionId}`}}
+                                onChange={(_, checked) => rowSelection.onChange(props.selectionId, checked)} />
+                        </TableCell>
+                    )}
                     {props.rowData.map((data, index) => {
                         const itemId = `${props.rowIndex}-${index}`;
                         const shouldShowCheckbox = props.feature === "SudahVerif" && index === 4
@@ -602,7 +611,7 @@ export function TableKelola(props) {
                 </TableRow>
 
                 <TableRow>
-                    <TableCell sx ={{ paddingBottom: 0, paddingTop: 0, border: "none" }} colSpan={gayaDaftar ? props.rowData.length + 1 : 20}>
+                    <TableCell sx ={{ paddingBottom: 0, paddingTop: 0, border: "none" }} colSpan={gayaDaftar ? props.rowData.length + extraColumns : 20}>
                         <Collapse in={isOpen} timeout="auto" unmountOnExit>
                             <div className="collapsible">
                                 <button className="btn-aksi" onClick={() => handleAksiClick(props.rowIndex)}>{aksiLabel}</button>
@@ -613,6 +622,8 @@ export function TableKelola(props) {
             </Fragment>
         )
     }
+
+    Row.propTypes = { selectionId: PropTypes.string };
 
     // The daftar puts rows-per-halaman in a toolbar above the table and the pager below it,
     // so the two tables read the same way. The aksi tables keep the MUI pagination bar they
@@ -656,6 +667,16 @@ export function TableKelola(props) {
                     <TableRow ref={sortTypes ? headerRef : undefined}
                         sx={gayaDaftar ? null : {backgroundColor: "var(--theme-table-header, #00449C)"}}>
                     {gayaDaftar ? <TableCell sx={{...HEAD_CELL, width: "30px"}}></TableCell> : null}
+                    {rowSelection && (
+                        <TableCell align="center" sx={{...HEAD_CELL, width: "48px"}}>
+                            <Checkbox size="small" checked={rowSelection.allChecked}
+                                indeterminate={rowSelection.partlyChecked} disabled={rowSelection.disabled}
+                                inputProps={{"aria-label": "Pilih semua pengajuan",
+                                    "aria-checked": rowSelection.partlyChecked ? "mixed" : rowSelection.allChecked}}
+                                title="Pilih semua pengajuan"
+                                onChange={(_, checked) => rowSelection.onChangeAll(checked)} />
+                        </TableCell>
+                    )}
                     {props.header.map((data, index) => {
                         const direction = sort?.column === index ? sort.direction : false;
                         return (
@@ -685,6 +706,7 @@ export function TableKelola(props) {
                                 key={index}
                                 rowData={row}
                                 rowIndex={index}
+                                selectionId={rowSelection ? String(row[0] ?? "") : undefined}
                                 coloredRow={props.coloredRow}
                                 addColorData={props.addColorData}
                                 feature={props.feature}
@@ -705,7 +727,7 @@ export function TableKelola(props) {
                 { props.feature === "SudahVerif" &&
                 <TableFooter>
                     <TableRow>
-                        <TableCell colSpan={headLabels.length + (gayaDaftar ? 1 : 0)}
+                        <TableCell colSpan={headLabels.length + extraColumns}
                                    sx={{ ...BODY_CELL, backgroundColor: "var(--theme-fill-f4f7fb, #F4F7FB)" }}>
                             <strong>Total yang dipilih: {numberFormats(sudahVerifSum)}</strong>
                         </TableCell>
@@ -768,6 +790,14 @@ TableKelola.propTypes = {
     content: PropTypes.array,
     sortTypes: PropTypes.arrayOf(PropTypes.oneOf(["date", "number", "text"])),
     fullContent: PropTypes.array,
+    rowSelection: PropTypes.shape({
+        ids: PropTypes.instanceOf(Set).isRequired,
+        onChange: PropTypes.func.isRequired,
+        disabled: PropTypes.bool,
+        allChecked: PropTypes.bool.isRequired,
+        partlyChecked: PropTypes.bool.isRequired,
+        onChangeAll: PropTypes.func.isRequired,
+    }),
     loading: PropTypes.bool,
     feature: PropTypes.string,
     aksiLabel: PropTypes.string,

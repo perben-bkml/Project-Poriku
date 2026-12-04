@@ -232,6 +232,7 @@ const ROUTE_ROLES = {
 
     // Kelola Pengajuan, Monitoring DRPP
     "GET /bendahara/kelola-ajuan": ADMIN,
+    "POST /bendahara/kelola-ajuan/ekspor-hari-ini": ADMIN,
     "GET /bendahara/batas-gup": ADMIN,
     "PUT /bendahara/batas-gup": ADMIN,
     "POST /bendahara/aksi-ajuan": ADMIN,
@@ -3018,6 +3019,62 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
             res.status(500).json({ error: "Failed to fetch data." });
       } 
 })
+
+app.post("/bendahara/kelola-ajuan/ekspor-hari-ini", async (req, res) => {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.some(id => typeof id !== "string" || !/^\d+$/.test(id))) {
+        return res.status(400).json({error: "Pilih pengajuan yang akan diekspor."});
+    }
+
+    try {
+        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const {tableSheet, tableColumnCount} = AJUAN_FLOWS.gup;
+        const sheet = `'${tableSheet}'`;
+        const wanted = [...new Set(ids)];
+        const markers = new Map(wanted.map(id => [`TRANS_ID:${id}`, []]));
+        const result = await readRange(sheets, spreadsheetId, `${sheet}!X:Y`);
+        (result.data.values || []).forEach(([marker, count], index) => {
+            markers.get(marker)?.push({marker, start: index + 1, count: Number(count)});
+        });
+
+        const blocks = [];
+        for (const id of wanted) {
+            const [block, duplicate] = markers.get(`TRANS_ID:${id}`);
+            if (!block || duplicate || !Number.isSafeInteger(block.count) || block.count < 1) {
+                return res.status(409).json({error: `Rincian pengajuan ${id} tidak dapat ditemukan atau jumlah barisnya tidak valid.`});
+            }
+            blocks.push(block);
+        }
+
+        let header;
+        const rows = [];
+        const exportRow = row => Array.from({length: tableColumnCount}, (_, index) => row?.[index] ?? null);
+        // Include X/Y in each read to verify that the block did not move after the marker lookup.
+        for (let offset = 0; offset < blocks.length; offset += 50) {
+            const batch = blocks.slice(offset, offset + 50);
+            const response = await readRanges(sheets, spreadsheetId,
+                batch.map(({start, count}) => `${sheet}!A${start}:Y${start + count}`),
+                {valueRenderOption: "UNFORMATTED_VALUE", dateTimeRenderOption: "FORMATTED_STRING"});
+            for (const [index, {marker, count}] of batch.entries()) {
+                const [sourceHeader, ...contents] = response.data.valueRanges?.[index]?.values || [];
+                if (sourceHeader?.[23] !== marker || Number(sourceHeader[24]) !== count
+                    || !sourceHeader.slice(0, tableColumnCount).some(filled)
+                    || contents.some(row => /^TRANS_ID:\d+$/.test(row[23]))) {
+                    return res.status(409).json({error: "Tabel pengajuan berubah. Muat ulang halaman lalu coba lagi."});
+                }
+                header ??= exportRow(sourceHeader);
+                for (const row of contents) {
+                    const [, , , nomorSpby, nilaiTagihan] = row;
+                    if (filled(nomorSpby) || filled(nilaiTagihan)) rows.push(exportRow(row));
+                }
+            }
+        }
+        return res.json({header, rows});
+    } catch (error) {
+        console.error("Error exporting Ajuan Hari Ini:", error);
+        return res.status(500).json({error: "Gagal memuat rincian pengajuan."});
+    }
+});
 
 //Aksi-Pengajuan Handler
 async function saveAksiPengajuan(req, res) {

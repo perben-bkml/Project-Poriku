@@ -61,6 +61,7 @@ export function WideTableCard(props) {
                         aksiLabel={props.aksiLabel} aksiTarget={props.aksiTarget} loading={props.loading}
                         header={props.tableHead} content={props.tableContent} fullContent={props.fullContent}
                         sortTypes={props.sortTypes}
+                        rowSelection={props.rowSelection}
                         changeComponent={props.changeComponent} aksiData={props.aksiData}/>
                 </div>
             )}
@@ -81,6 +82,14 @@ WideTableCard.propTypes = {
     tableHead: PropTypes.array,
     tableContent: PropTypes.array,
     sortTypes: PropTypes.arrayOf(PropTypes.oneOf(["date", "number", "text"])),
+    rowSelection: PropTypes.shape({
+        ids: PropTypes.instanceOf(Set).isRequired,
+        onChange: PropTypes.func.isRequired,
+        disabled: PropTypes.bool,
+        allChecked: PropTypes.bool,
+        partlyChecked: PropTypes.bool,
+        onChangeAll: PropTypes.func,
+    }),
     fullContent: PropTypes.array,
     changeComponent: PropTypes.func,
     aksiData: PropTypes.func,

@@ -8972,8 +8972,9 @@ app.get("/bendahara/pembayaran-bp/bukti-setor", async (req, res) => {
 });
 
 const TUP_JENIS_MULAI = "TUP";
+const TUP_JENIS_BELANJA = "GTUP NIHIL";
 const TUP_JENIS_TUTUP = "PENGEMBALIAN TUP";
-const TUP_JENIS = [TUP_JENIS_MULAI, "GTUP NIHIL", TUP_JENIS_TUTUP];
+const TUP_JENIS = [TUP_JENIS_MULAI, TUP_JENIS_BELANJA, TUP_JENIS_TUTUP];
 
 const sheetDateKey = (value) => PEMBAYARAN_BP_DATE.test(value)
     ? `${value.slice(6)}${value.slice(3, 5)}${value.slice(0, 2)}` : "";
@@ -9004,11 +9005,27 @@ function buildTupCycles(records) {
         const tanggal = cycle.rows.map(row => row.tanggalSp2d).filter(Boolean);
         return {
             ...cycle,
-            sisa: nilai(TUP_JENIS_MULAI) - nilai("GTUP NIHIL") - nilai(TUP_JENIS_TUTUP),
+            sisa: nilai(TUP_JENIS_MULAI) - nilai(TUP_JENIS_BELANJA) - nilai(TUP_JENIS_TUTUP),
             tanggalMulai: tanggal[0] || "",
             tanggalSelesai: cycle.selesai ? tanggal[tanggal.length - 1] : "",
         };
     });
+}
+
+function ringkasPengeluaranTup(rows) {
+    const perSatker = new Map();
+    for (const row of rows) {
+        if (normalizeSatker(row.jenis) !== TUP_JENIS_BELANJA) continue;
+        const key = normalizeSatker(row.unitKerja);
+        const group = perSatker.get(key) ?? {
+            key,
+            unitKerja: String(row.unitKerja ?? "").trim().replace(/\s+/g, " "),
+            total: 0,
+        };
+        group.total += parseRupiah(row.nilaiSp2d) || 0;
+        perSatker.set(key, group);
+    }
+    return [...perSatker.values()].sort((a, b) => a.unitKerja.localeCompare(b.unitKerja, "id"));
 }
 
 app.get("/bendahara/pembayaran-bp/tup", async (req, res) => {
@@ -9027,6 +9044,7 @@ app.get("/bendahara/pembayaran-bp/tup", async (req, res) => {
 
         return res.status(200).json({
             cycles,
+            pengeluaranPerSatker: ringkasPengeluaranTup(aktif?.rows ?? []),
             aktif: aktif ? aktif.nomor : null,
             sisa: aktif ? aktif.sisa : 0,
         });

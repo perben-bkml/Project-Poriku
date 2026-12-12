@@ -2296,8 +2296,11 @@ async function loadAjuanEditContext(req, spreadsheetId, flow, id) {
     const lockedStatuses = flow.key === "gup"
         ? ["Sudah Diterbitkan DRPP", ...STATUS_SUDAH_MAJU]
         : [...STATUS_SUDAH_VERIFIKASI, ...STATUS_SUDAH_MAJU_VERIF];
+    const hasPjkCorrection = !!target && pjkNeedsCorrection(target.raw);
+    const bendaharaApproved = flow.key !== "gup"
+        || [canonical[12], canonical[13]].every(verdict => trimmed(verdict).toLowerCase() === "ok");
     return {spreadsheetId, flow, id, sourceResponse, source, canonical, unitKerja, target,
-        needsCorrection: !!target && pjkNeedsCorrection(target.raw),
+        hasPjkCorrection, pjkCorrectionOnly: hasPjkCorrection && bendaharaApproved,
         locked: lockedStatuses.some(status => trimmed(status).toLowerCase() === trimmed(canonical[7]).toLowerCase())};
 }
 
@@ -2321,8 +2324,8 @@ async function savePjkCorrection(req, res, context) {
     try {
         // Drive uploads can take time; resolve row positions again before writing V/W.
         fresh = await loadAjuanEditContext(req, context.spreadsheetId, context.flow, context.id);
-        if (!fresh.needsCorrection || String(fresh.target.raw[0]) !== String(target[0])) {
-            throw ajuanEditError("Status PJK berubah. Muat ulang pengajuan sebelum mengunggah perbaikan.");
+        if (!fresh.pjkCorrectionOnly || String(fresh.target.raw[0]) !== String(target[0])) {
+            throw ajuanEditError("Status verifikasi berubah. Muat ulang pengajuan sebelum mengunggah perbaikan.");
         }
     } catch (error) {
         await deleteDriveFiles([link]).catch(() => []);
@@ -2349,9 +2352,11 @@ app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
         if (req.body.flow && !["gup", "verif"].includes(req.body.flow)) throw ajuanEditError("Alur pengajuan tidak valid.", 400);
         const id = JSON.parse(req.body.antriPosition);
         editContext = await loadAjuanEditContext(req, spreadsheetId, flowConfig, id);
-        if (editContext.needsCorrection) return await savePjkCorrection(req, res, editContext);
-        if (req.body.pjkCorrection === "true") throw ajuanEditError("Status PJK berubah. Muat ulang daftar pengajuan.");
-        if (editContext.locked) throw ajuanEditError("Pengajuan ini tidak dapat diubah pada status saat ini.", 403);
+        if (editContext.pjkCorrectionOnly) return await savePjkCorrection(req, res, editContext);
+        if (req.body.pjkCorrection === "true") throw ajuanEditError("Status verifikasi berubah. Muat ulang daftar pengajuan.");
+        if (editContext.locked && !editContext.hasPjkCorrection) {
+            throw ajuanEditError("Pengajuan ini tidak dapat diubah pada status saat ini.", 403);
+        }
     } catch (error) {
         return res.status(error.statusCode || (error instanceof SyntaxError ? 400 : 500))
             .json({message: error.message || "Gagal memproses perubahan pengajuan."});
@@ -2741,8 +2746,8 @@ app.delete("/bendahara/delete-ajuan", async (req, res) => {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
         const flowConfig = getAjuanFlow(req.query.flow);
         const editContext = await loadAjuanEditContext(req, spreadsheetId, flowConfig, delKeyword);
-        if (editContext.needsCorrection || editContext.locked) {
-            return res.status(403).json({message: "Pengajuan ini tidak dapat dihapus. Pengajuan OK Catatan hanya boleh mengunggah perbaikan PJK."});
+        if (editContext.hasPjkCorrection || editContext.locked) {
+            return res.status(403).json({message: "Pengajuan ini tidak dapat dihapus pada status saat ini."});
         }
         // Finding keyword range with data from X & Y columns on the flow's table sheet, and
         // the full row on its antrian sheet - D carries the Jenis, which says whether a table

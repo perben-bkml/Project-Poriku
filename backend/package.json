@@ -24,7 +24,7 @@
     "jsonwebtoken": "^9.0.2",
     "mime-types": "^2.1.35",
     "multer": "^2.0.1",
-    "nodemon": "^1.14.10",
+    "nodemon": "^3.1.14",
     "postgres": "^3.4.5",
     "read-excel-file": "^9.3.10"
   },

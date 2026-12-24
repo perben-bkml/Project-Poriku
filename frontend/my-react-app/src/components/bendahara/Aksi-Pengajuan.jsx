@@ -6,6 +6,7 @@ import { columns, infoHeadData, formatNomorSpp } from "./head-data.js";
 import { TableKelola, TableInfoAntri } from "../../ui/tables.jsx";
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
+import CekBuktiPotongPajak from "./Cek-Bukti-Potong-Pajak.jsx";
 
 function AksiPengajuan(props) {
 
@@ -496,7 +497,10 @@ function AksiPengajuan(props) {
                 </form>
             </div>
             <div className="bg-card aksi-content">
-                <h2 className="aksi-content-title">Tabel Ajuan</h2>
+                <div className="aksi-content-heading aksi-content-heading-bupot">
+                    <h2 className="aksi-content-title">Tabel Ajuan</h2>
+                    <CekBuktiPotongPajak rows={tableData} disabled={isTableLoading || !tableData.length} />
+                </div>
                 {isTableLoading ? <LoadingAnimate /> : 
                 <TableKelola type="aksi" header={columns} content={tableData} fullContent={tableData}
                              tandaMak={tandaMak} />

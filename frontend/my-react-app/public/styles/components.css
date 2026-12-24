@@ -2041,6 +2041,63 @@ input[type="number"]::-webkit-inner-spin-button {
     gap: 20px;
 }
 
+.aksi-content-heading-bupot {
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+    margin: 0 25px 20px;
+}
+
+.aksi-content-heading-bupot .aksi-content-title {
+    margin: 0;
+}
+
+.cek-bupot-dialog.MuiDialog-paper {
+    border-radius: 14px;
+    background: var(--theme-surface, white);
+    font-family: inherit;
+}
+
+.cek-bupot-dialog :is(.MuiDialogTitle-root, .MuiButton-root, .MuiTypography-root, .MuiAlert-root, .MuiTableCell-root) {
+    font-family: inherit;
+}
+
+.cek-bupot-dialog .MuiDialogTitle-root {
+    color: var(--theme-ink-00204a, #00204A);
+    font-weight: 700;
+}
+
+.cek-bupot-dialog .MuiButton-root {
+    text-transform: none;
+}
+
+.cek-bupot-options {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cek-bupot-dialog .cek-bupot-tabs {
+    width: 100%;
+    margin-inline: 0;
+}
+
+.cek-bupot-file {
+    color: var(--theme-muted, #5A6472);
+    overflow-wrap: anywhere;
+}
+
+.cek-bupot-match .MuiTableBody-root .MuiTableCell-root {
+    background-color: var(--theme-fill-d6f5e1, #D6F5E1);
+}
+
+.cek-bupot-mismatch .table-cell:nth-child(3) {
+    color: var(--theme-ink-bd1404, #BD1404);
+    line-height: 1.5;
+    white-space: pre-line;
+    vertical-align: top;
+}
+
 .aksi-drpp-pajakfilter {
     display: flex;
     align-self: start;

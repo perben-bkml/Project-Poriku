@@ -3165,7 +3165,7 @@ async function uploadAksiDrppPdf(file, spreadsheetId, transId, drpp) {
     });
     const link = existing.data.files?.find(item => item.webViewLink)?.webViewLink
         || await uploadToDriveFolder(file, driveFolderIdDrpp,
-            `DRPP ${safePart(drpp)} - ${safePart(transId)}.pdf`, { [AKSI_DRPP_LINK_KEY]: key });
+            `DRPP ${safePart(drpp)} - GUP/PTUP ID ${safePart(transId)}.pdf`, { [AKSI_DRPP_LINK_KEY]: key });
     if (!link) throw new Error("Drive belum mengembalikan tautan PDF DRPP.");
     return link;
 }
@@ -3564,6 +3564,49 @@ app.post('/bendahara/aksi-ajuan',handleAksiDrppUpload,async(req,res)=>{
 
 
 
+function aksiMonitoringDrppRows(rows, transId) {
+    const id = trimmed(transId);
+    const matchedRows = [];
+    for (const row of rows) {
+        const rowTransId = trimmed(row[0]);
+        if (rowTransId && rowTransId !== id) {
+            if (matchedRows.length) break;
+            continue;
+        }
+        if (rowTransId || matchedRows.length) {
+            matchedRows.push({ drpp: row[3] || "", nominal: row[5] || "", spp: row[4] || "" });
+        }
+    }
+    return matchedRows;
+}
+
+const aksiSpmNumbers = spm => [...new Set(String(spm ?? "").split(/[,&]/).map(trimmed).filter(Boolean))];
+
+async function readAksiDrppSpmDetails(req, spreadsheetId, transId, numbers) {
+    const bpId = getSpreadsheetId(req, "PEMBAYARAN_BP");
+    if (!numbers.length || !bpId) return [];
+    const snapshot = await readAksiBpSnapshot(bpId, pembayaranBpSheetName(req));
+    const source = aksiBpSource(getRequestYear(req), spreadsheetId, transId);
+    return snapshot.log.filter(row => row.source === source && row.sheetId === snapshot.sheetId)
+        .flatMap(row => row.details);
+}
+
+function resolveAksiDrppRows(monitoringRows, numbers, savedDetails) {
+    const details = [...savedDetails];
+    const matchedRows = monitoringRows.length ? monitoringRows
+        : details.filter(row => row.nominal !== undefined);
+    const resolvedRows = matchedRows.map(row => {
+        const index = details.findIndex(detail => detail.drpp === trimmed(row.drpp) && detail.spp === trimmed(row.spp));
+        const saved = index >= 0 ? details.splice(index, 1)[0].spm : null;
+        const resolved = saved ?? (numbers.length === 1 ? numbers[0]
+            : numbers.find(number => spmDigits(number) === spmDigits(row.spp)) || "");
+        return { ...row, spm: resolved, spmUnresolved: Boolean(numbers.length && !resolved) };
+    });
+    resolvedRows.push(...details.filter(row => !row.drpp && row.nominal !== undefined)
+        .map(row => ({...row, spmUnresolved: false})));
+    return resolvedRows;
+}
+
 //Fetch monitoring data for Aksi-Pengajuan
 app.get("/bendahara/get-ajuan", async (req, res) => {
     const { trans_id, spm } = req.query;
@@ -3580,49 +3623,13 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
         ]);
         const queueIndex = (valueRanges[1].values || []).findIndex(row => trimmed(row[0]) === trimmed(trans_id));
         const drppLinks = aksiDrppLinksByNumber(valueRanges[2].values?.[queueIndex]?.[0], valueRanges[3].values?.[queueIndex]?.[0]);
-        const rows = valueRanges[0].values || [];
-        let matchedRows = [];
-        let found = false; // Flag to check if we found trans_id
-
-        for (const row of rows) {
-            const rowTransId = trimmed(row[0]);
-
-            if (rowTransId === trans_id.toString()) {
-                found = true; // Start collecting rows
-            } else if (found && rowTransId) {
-                break; // Stop collecting if a new trans_id appears
-            }
-
-            if (found) {
-                matchedRows.push({
-                    drpp: row[3] || "",
-                    nominal: row[5] || "",
-                    spp: row[4] || "",
-                    spm: "", // Resolved against actual SPM below, never inferred from SPP alone.
-                });
-            }
-        }
-
-        // Monitoring stores SPP, which need not equal SPM. Restore the saved per-DRPP
-        // mapping rather than silently changing SPM on an untouched reopened form.
-        const numbers=[...new Set(String(spm || '').split(/[,&]/).map(trimmed).filter(Boolean))];
-        const bpId=getSpreadsheetId(req,'PEMBAYARAN_BP');
-        let details=[];
-        if (numbers.length && bpId) {
-            const snapshot=await readAksiBpSnapshot(bpId,pembayaranBpSheetName(req));
-            const source=aksiBpSource(getRequestYear(req),spreadsheetId,trans_id);
-            details=snapshot.log.filter(r=>r.source===source && r.sheetId===snapshot.sheetId).flatMap(r=>r.details);
-        }
-        if (!matchedRows.length) matchedRows=details.filter(d=>d.nominal!==undefined).map(d=>({...d}));
+        const monitoringRows = aksiMonitoringDrppRows(valueRanges[0].values || [], trans_id);
+        const numbers = aksiSpmNumbers(spm);
+        const details = await readAksiDrppSpmDetails(req, spreadsheetId, trans_id, numbers);
+        const matchedRows = resolveAksiDrppRows(monitoringRows, numbers, details).map(row => ({
+            ...row, drppLink: drppLinks.get(trimmed(row.drpp))?.shift() || "",
+        }));
         if (!matchedRows.length) return res.status(404).json({error:'No matching data found'});
-        matchedRows=matchedRows.map(row=>{
-            const index=details.findIndex(d=>d.drpp===trimmed(row.drpp) && d.spp===trimmed(row.spp));
-            const saved=index>=0 ? details.splice(index,1)[0].spm : null;
-            const resolved=saved ?? (numbers.length===1 ? numbers[0] : numbers.find(n=>spmDigits(n)===spmDigits(row.spp)) || '');
-            return {...row,spm:resolved,spmUnresolved:Boolean(numbers.length && !resolved),
-                drppLink:drppLinks.get(trimmed(row.drpp))?.shift() || ""};
-        });
-        matchedRows.push(...details.filter(d=>!d.drpp && d.nominal!==undefined).map(d=>({...d,spmUnresolved:false})));
         return res.status(200).json({data:matchedRows,warning:matchedRows.some(r=>r.spmUnresolved)
             ? 'Nomor SPM beberapa DRPP belum dapat dipastikan. Isi Nomor SPM yang sesuai sebelum menyimpan.' : ''});
 
@@ -4761,7 +4768,7 @@ function readPjkDrppSheets(spreadsheetId) {
     return cached(pjkDrppSheetsKey(spreadsheetId), async () => {
         const { data: { valueRanges } } = await readRanges(sheets, spreadsheetId, [
             `'${AJUAN_FLOWS.verif.antrianSheet}'!A3:R`, "'Write Antrian'!A3:L",
-            `${AKSI_DRPP_LINK_RANGE}3:${AJUAN_FLOWS.gup.drppLinkColumn}`,
+            `${AKSI_DRPP_LINK_RANGE}3:${AJUAN_FLOWS.gup.drppLinkColumn}`, "Monitoring DRPP!B2:G",
         ]);
         return valueRanges;
     }, PJK_DRPP_SHEETS_TTL_MS);
@@ -4809,7 +4816,37 @@ app.get("/verifikasi/cek-drpp", async (req, res) => {
         const [{row, index}] = originals;
         const entries = aksiDrppLinkEntries(row[8], valueRanges[2].values?.[index]?.[0])
             .map(entry => ({ ...entry, fileId: driveFileIdFromLink(entry.url) }));
-        if (!fileId) return res.json({ entries });
+        if (!fileId) {
+            const numbers = aksiSpmNumbers(row[10]);
+            const monitoringRows = aksiMonitoringDrppRows(valueRanges[3].values || [], row[0]);
+            let details = [];
+            // Only the catalog needs these details. A sole SPM is already on Write Antrian.
+            if (entries.length && (numbers.length > 1 || !monitoringRows.length)) {
+                try {
+                    details = await readAksiDrppSpmDetails(req, spreadsheetId, row[0], numbers);
+                    const current = new Set(numbers.map(spmDigits));
+                    details = details.filter(detail => current.has(spmDigits(detail.spm)));
+                } catch (error) {
+                    console.error("Gagal membaca pemetaan SPM Cek DRPP:", error.code || error.message);
+                }
+            }
+            const byDrpp = new Map();
+            for (const document of resolveAksiDrppRows(monitoringRows, numbers, details)) {
+                const number = trimmed(document.drpp);
+                if (!byDrpp.has(number)) byDrpp.set(number, []);
+                byDrpp.get(number).push(document);
+            }
+            return res.json({ entries: entries.map(entry => {
+                const document = byDrpp.get(entry.number)?.shift();
+                const spm = trimmed(document?.spm ?? (numbers.length === 1 ? numbers[0] : ""));
+                return {
+                    ...entry,
+                    spp: trimmed(document?.spp ?? (entries.length === 1 ? row[9] : "")),
+                    spm,
+                    spmUnresolved: Boolean(numbers.length && !spm),
+                };
+            }) });
+        }
         if (!entries.some(entry => entry.fileId === fileId)) {
             return res.status(404).json({ message: "PDF DRPP tidak lagi terhubung ke pengajuan ini. Buka ulang pengajuan." });
         }

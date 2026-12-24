@@ -172,8 +172,9 @@ function PengujianPJK(props) {
     }));
 
     const tables = useMemo(() => {
+        const sppKey = spmKey(cariNomor);
         const filterRows = rows => rows.filter(row =>
-            (!cariNomor || spmKey(row[SPP]) === spmKey(cariNomor))
+            (!cariNomor || (sppKey && String(row[SPP] ?? "").split(/[,&]/).some(spp => spmKey(spp) === sppKey)))
             && (!unitKerja || normalSatker(row[UNIT_KERJA]) === normalSatker(unitKerja))
             && (!jenis || jenisValueFromLabel(row[3]) === jenis)
             && (!subjenis || normalSatker(row[SUBJENIS]) === normalSatker(subjenis))

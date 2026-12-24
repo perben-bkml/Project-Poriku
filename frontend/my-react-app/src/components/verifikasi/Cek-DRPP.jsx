@@ -4,10 +4,11 @@ import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack
 import apiClient from "../../lib/apiClient.js";
 import { matchDrppRows } from "../../lib/drppMatch.js";
 import { TableKelola } from "../../ui/tables.jsx";
-import { columns } from "../bendahara/head-data.js";
+import { columns, formatNomorSpp } from "../bendahara/head-data.js";
 
 const endpoint = "/verifikasi/cek-drpp";
 const formatRupiah = new Intl.NumberFormat("id-ID");
+const formatNomorDokumen = value => String(value ?? "").split(/[,&]/).map(formatNomorSpp).filter(Boolean).join(", ");
 
 async function responseMessage(error, fallback) {
     const body = error.response?.data;
@@ -111,7 +112,12 @@ export default function CekDrpp({noAntri, sourceId, tableData, tandaMak, disable
                             </div>
                             <div id={`${dialogId}-panel-${active}`} role="tabpanel" aria-labelledby={`${dialogId}-tab-${active}`}>
                                 <Stack spacing={2}>
-                                    {entry.url && <div><a href={entry.url} target="_blank" rel="noopener noreferrer">Lihat PDF DRPP</a></div>}
+                                    <Stack direction="row" spacing={2} useFlexGap flexWrap="wrap" alignItems="baseline">
+                                        <span>Nomor SPP <strong>{formatNomorDokumen(entry.spp) || "–"}</strong></span>
+                                        <span>Nomor SPM <strong>{formatNomorDokumen(entry.spm)
+                                            || (entry.spmUnresolved ? "Belum dapat dipastikan" : "–")}</strong></span>
+                                        {entry.url && <a href={entry.url} target="_blank" rel="noopener noreferrer">Lihat PDF DRPP</a>}
+                                    </Stack>
                                     {!entry.fileId && <Alert severity="info">PDF untuk nomor DRPP ini belum tersedia.</Alert>}
                                     {reading?.loading && <span role="status">Mengunduh dan membaca PDF DRPP…</span>}
                                     {reading?.error && <Alert severity="error"

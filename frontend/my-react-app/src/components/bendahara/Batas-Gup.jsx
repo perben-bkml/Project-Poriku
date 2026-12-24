@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
+import PropTypes from "prop-types";
 import apiClient from "../../lib/apiClient";
 import { bulanGupBerjalan } from "../../lib/gupDate.js";
 import { formatTanggalPanjang, monthNames } from "./head-data.js";
 
-function BatasGup() {
+function BatasGup({ children }) {
     const bulan = useMemo(bulanGupBerjalan, []);
     const tahun = bulan.slice(0, 4);
     const [tanggal, setTanggal] = useState("");
@@ -114,9 +115,12 @@ function BatasGup() {
                     <strong className="gup-batas-tanggal">{formatTanggalPanjang(tahunanTersimpan)}</strong>
                 </p>}
                 {pesan && <p className="gup-note batas-pesan" role="status">{pesan}</p>}
+                {children && <div className="batas-row" style={{marginTop: "10px"}} >{children}</div>}
             </div>
         </div>
     );
 }
+
+BatasGup.propTypes = { children: PropTypes.node };
 
 export default BatasGup;

@@ -4,6 +4,7 @@ import { unduhExcel } from '../../lib/excel.js';
 //Import components
 import { WideTableCard } from '../../ui/cards.jsx';
 import BatasGup from './Batas-Gup.jsx';
+import CekFaDetail from './Cek-Fa-Detail.jsx';
 import { adminPengubahHead, headData1, headData2, headData3, headData4, headDataPjk, monthNames, STATUS_DIPERBAIKI } from './head-data.js';
 import PropTypes from "prop-types";
 
@@ -214,7 +215,7 @@ function KelolaPengajuan(props) {
 
     return (
         <div className='kelola-container'>
-            <BatasGup />
+            <BatasGup><CekFaDetail /></BatasGup>
             <div className='kelola-tabs' role='tablist'>
                 {sections.map(section => {
                     const isActive = section.card === active.card;

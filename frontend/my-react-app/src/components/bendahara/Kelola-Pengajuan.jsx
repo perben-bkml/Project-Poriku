@@ -252,7 +252,7 @@ function KelolaPengajuan(props) {
                     emptyContent={!activeLoading && table.rows.length === 0
                         ? (active.monthFilter && monthError ? monthLoadError : <p className="kelola-empty">{table.empty}</p>)
                         : undefined}
-                    changeComponent={props.changeComponent} aksiData={props.aksiData}/>
+                    changeComponent={props.changeComponent}/>
             ))}
         </div>
     )
@@ -260,7 +260,6 @@ function KelolaPengajuan(props) {
 
 KelolaPengajuan.propTypes = {
     changeComponent: PropTypes.func.isRequired,
-    aksiData: PropTypes.func.isRequired,
 };
 
 export default KelolaPengajuan;

@@ -362,7 +362,7 @@ function PengujianPJK(props) {
                     tableContent={project(active.rows, active.columns)}
                     sortTypes={active.columns.map(sortType)}
                     fullContent={active.rows} loading={isLoading}
-                    changeComponent={props.changeComponent} aksiData={props.aksiData}/>
+                    changeComponent={props.changeComponent}/>
             )}
         </div>
     )
@@ -370,7 +370,6 @@ function PengujianPJK(props) {
 
 PengujianPJK.propTypes = {
     changeComponent: PropTypes.func.isRequired,
-    aksiData: PropTypes.func.isRequired,
 };
 
 export default PengujianPJK;

@@ -95,10 +95,10 @@ export default function MonitoringDrpp(props) {
 
     // Publish the active search so Aksi-Drpp can mark the cell that matched. The value
     // lives in 'Write Table', not in the DRPP row, so it cannot be shown on this screen.
-    useEffect(() => {
+    function openAksiDrpp(menu, row) {
         const aktif = Object.entries(cariSelect).find(([, value]) => value);
-        props.sorotData?.(aktif ? { field: aktif[0], term: aktif[1] } : null);
-    }, [cariSelect]); // eslint-disable-line react-hooks/exhaustive-deps
+        props.changeComponent(menu, { row, sorot: aktif ? { field: aktif[0], term: aktif[1] } : null });
+    }
 
     useEffect(() => {
         apiClient.get('/bendahara/pembayaran-bp/bukti-setor')
@@ -221,7 +221,7 @@ export default function MonitoringDrpp(props) {
                 {isLoading ? <LoadingAnimate /> :
                 <div className="lihat-antri-table" >
                     <TableKelola type="monitor" header={placeholderTable} content={tableContent}
-                        fullContent={halamanPenuh} changeComponent={props.changeComponent} aksiData={props.aksiData}
+                        fullContent={halamanPenuh} changeComponent={openAksiDrpp}
                         page={currentPage} totalPages={totalPages} rowsPerPage={rowsPerPage}
                         onPageChange={value => handlePaginationChange(null, value)}
                         onRowsPerPageChange={handleRowsPerPageChange} />
@@ -234,6 +234,4 @@ export default function MonitoringDrpp(props) {
 
 MonitoringDrpp.propTypes = {
     changeComponent: PropTypes.func,
-    aksiData: PropTypes.func,
-    sorotData: PropTypes.func,
 };

@@ -133,13 +133,8 @@ export default function MonitorPerubahanGaji(props) {
     // Nomor Surat it should still hold are handed on - the server re-checks those two
     // before writing, and the form fetches the rest itself rather than editing a stale copy.
     function handleEditRow(row) {
-        if (kategori === "surat-masuk") {
-            props.editSuratMasuk({ rowNumber: row[8], no: row[0], nomorSurat: row[3] });
-            props.changeComponent('edit-surat-masuk');
-        } else {
-            props.editData({rowNumber: row[8], no: row[0], nomorSurat: row[3]});
-            props.changeComponent('edit-dokumen-gaji');
-        }
+        const menu = kategori === "surat-masuk" ? "edit-surat-masuk" : "edit-dokumen-gaji";
+        props.changeComponent(menu, { rowNumber: row[8], no: row[0], nomorSurat: row[3] });
     }
 
     async function handleDeleteRow() {

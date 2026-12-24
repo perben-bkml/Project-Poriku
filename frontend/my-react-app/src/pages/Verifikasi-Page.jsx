@@ -8,6 +8,7 @@ import MonitorPJK from "../components/verifikasi/Monitor-PJK.jsx";
 import Anggaran from "../components/verifikasi/Anggaran.jsx";
 // Import Context
 import { AuthContext } from "../lib/AuthContext";
+import useMenuHistory from "../lib/useMenuHistory";
 // Import Static Component
 import {NewNavbar} from '../ui/Navbar'
 import Footer from '../ui/Footer'
@@ -40,27 +41,27 @@ const MENU_BUTTONS = [
     {name: "monitor-PJK", label: "Monitor PJK", Icon: ScreenSearchDesktopIcon},
 ];
 
+const DETAIL_PARENTS = { "aksi-verif-PJK": "pengujian-PJK" };
+
 function VerifikasiPage(props) {
     const whatMenu = props.menu;
 
     // Use Context
-    const { user, logout } = useContext(AuthContext)
+    const { user } = useContext(AuthContext)
     // States
-    const [buttonSelect, setButtonSelect] = useState("");
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
-    const [pjkData, setPjkData] = useState([]);
 
 
-    const canOpen = (menu) => Boolean(MENU_ROLES[menu])
+    const canOpen = (menu) => Object.hasOwn(MENU_ROLES, menu)
         && (user.role === "master admin" || MENU_ROLES[menu].includes(user.role));
     const visibleButtons = MENU_BUTTONS.filter(item => canOpen(item.name));
-
-    // Set buttonSelect when page renders
-    useEffect(() => {
-        // A stored menu can outlive the session that set it, so re-check the role
-        const storedButton = localStorage.getItem("selectedButtonVerif");
-        setButtonSelect(storedButton && canOpen(storedButton) ? storedButton : (visibleButtons[0]?.name || ""));
-    }, [])
+    const { selectedMenu: buttonSelect, detail: pjkData, openMenu } = useMenuHistory({
+        user,
+        canOpen,
+        defaultMenu: visibleButtons[0]?.name || "",
+        storageKey: "selectedButtonVerif",
+        detailParents: DETAIL_PARENTS,
+    });
 
     // Enable scrolling for this page
     useEffect(() => {
@@ -71,11 +72,6 @@ function VerifikasiPage(props) {
         };
     }, []);
 
-    function handleButtonClick(name) {
-        setButtonSelect(name);
-        //Store button select locally
-        localStorage.setItem("selectedButtonVerif", name);
-    }
     //Just converting into title name
     function formatText(input) {
         const newText = input.split("-") // Split the string by "-"
@@ -95,11 +91,11 @@ function VerifikasiPage(props) {
             case "kelola-PJK":
                 return <KelolaPJK />;
             case "pengujian-PJK":
-                return <PengujianPJK changeComponent={setButtonSelect} aksiData={setPjkData} />;
+                return <PengujianPJK changeComponent={openMenu} />;
             case "aksi-verif-PJK":
-                return <AksiVerifPJK fulldata={pjkData} changeComponent={setButtonSelect} />;
+                return <AksiVerifPJK fulldata={pjkData} changeComponent={openMenu} />;
             case "form-verifikasi":
-                return <FormVerifikasi changeComponent={setButtonSelect}/>;
+                return <FormVerifikasi changeComponent={openMenu}/>;
             case "monitor-PJK":
                 return <MonitorPJK />;
             default:
@@ -133,7 +129,7 @@ function VerifikasiPage(props) {
                     </div>
                     <div className="dash-content">
                         {visibleButtons.map(({name, label, Icon}) => (
-                            <button key={name} name={name} onClick={() => handleButtonClick(name)}
+                            <button key={name} name={name} onClick={() => openMenu(name, null, true)}
                                     className={`dash-button ${buttonSelect === name ? "btn-selected" : ""}`}>
                                 <Icon fontSize="small"/><span className="padd-span-bend"/>{label}
                             </button>

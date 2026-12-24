@@ -1,4 +1,4 @@
-import React, { useState, useContext, useEffect } from "react";
+import { useState, useContext, useEffect } from "react";
 import { NavLink } from "react-router-dom"
 // Import Components
 import DaftarPengajuan from "../components/bendahara/Daftar-Pengajuan.jsx";
@@ -17,6 +17,7 @@ import KelolaKkp from "../components/bendahara/Kelola-Kkp.jsx";
 import LayananGaji from "../components/bendahara/Layanan-Gaji.jsx";
 // Import Context
 import { AuthContext } from "../lib/AuthContext";
+import useMenuHistory from "../lib/useMenuHistory";
 // Import Static Component
 import {NewNavbar} from '../ui/Navbar'
 import Footer from '../ui/Footer'
@@ -86,40 +87,40 @@ const MENU_BUTTONS = [
     {name: "kelola-kkp", label: "Kelola KKP", labelUser: "Kalkulator SBM Jaldis", Icon: CalculateIcon},
 ];
 
+const DETAIL_PARENTS = {
+    "aksi-pengajuan": "kelola-pengajuan",
+    "aksi-drpp": "monitoring-drpp",
+    "detail-pengajuan": "daftar-pengajuan",
+    "edit-pengajuan": "daftar-pengajuan",
+    "edit-dokumen-gaji": "monitor-data-gaji",
+    "edit-surat-masuk": "monitor-data-gaji",
+};
+
 function BendaharaPage(props) {
     const whatMenu = props.menu;
 
     // Use Context
     const { user } = useContext(AuthContext)
     // States
-    const [buttonSelect, setButtonSelect] = useState("");
     const [savedPagination, setSavedPagination] = useState(null);
-    const [antrianData, setAntrianData] = useState([]);
     const [isSidebarOpen, setIsSidebarOpen] = useState(true);
     const [alertMessage, setAlertMessage] = useState("");
-    const [aksiData, setAksiData] = useState([]);
-    const [drppData, setDrppData] = useState([]);
-    // The Cari term from Monitoring DRPP, so Aksi DRPP can mark the cell that matched
-    const [drppSorot, setDrppSorot] = useState(null);
-    // Which Dokumen Gaji row the edit form should load, set by Monitor-Perubahan-Gaji
-    const [dokumenGajiData, setDokumenGajiData] = useState(null);
-    const [suratMasukEditData, setSuratMasukEditData] = useState(null);
-
-
     const canOpen = (menu) => {
         if (menu === "layanan-gaji" && (user.id === "bendahara-pengeluaran" || user.username === "bendahara-pengeluaran")) return true;
-        return !(DRPP_MENUS.includes(menu) && tanpaDrpp(user.username))
-            && (user.role === "master admin" || (MENU_ROLES[menu] || []).includes(user.role));
+        return Object.hasOwn(MENU_ROLES, menu)
+            && !(DRPP_MENUS.includes(menu) && tanpaDrpp(user.username))
+            && (user.role === "master admin" || MENU_ROLES[menu].includes(user.role));
     };
     const labelMenu = (item) => (user.role === "user" && item.labelUser) || item.label;
     const visibleButtons = MENU_BUTTONS.filter(item => canOpen(item.name));
 
-    // Set buttonSelect when page renders
-    useEffect(() => {
-        // A stored menu can outlive the session that set it, so re-check the role
-        const storedButton = localStorage.getItem("selectedButtonBendahara");
-        setButtonSelect(storedButton && canOpen(storedButton) ? storedButton : (visibleButtons[0]?.name || ""));
-    }, [])
+    const { selectedMenu: buttonSelect, detail, openMenu } = useMenuHistory({
+        user,
+        canOpen,
+        defaultMenu: visibleButtons[0]?.name || "",
+        storageKey: "selectedButtonBendahara",
+        detailParents: DETAIL_PARENTS,
+    });
 
     // Enable scrolling for this page
     useEffect(() => {
@@ -131,9 +132,7 @@ function BendaharaPage(props) {
     }, []);
 
     function handleButtonClick(name) {
-        setButtonSelect(name);
-        //Store button select locally
-        localStorage.setItem("selectedButtonBendahara", name);
+        openMenu(name, null, true);
         setSavedPagination(null);
         setAlertMessage("");
     }
@@ -161,19 +160,13 @@ function BendaharaPage(props) {
     // Handle invisible component (invisible on button)
     function handleInvisibleComponent(compType, {lastPage, keyword, antriName, antriType, antriSum, antriDate, antriNum, createDate, accDate, status, fileLink, flow, pjkLink, spp, catatan, pjkCatatan, subjenis, editMode, correctionLink}) {
         const rowData = [keyword, antriName, antriType, antriSum, antriDate, antriNum, createDate, accDate, status, fileLink, flow, pjkLink, spp, catatan, pjkCatatan, subjenis, editMode, correctionLink];
-        if (!lastPage) {
-            return () => {
-                setButtonSelect(compType);
-                setAntrianData(rowData)
-            }
-        } else {
-            return () =>{
-                setButtonSelect(compType);
+        return () => {
+            if (lastPage) {
                 setSavedPagination(lastPage);
-                setAntrianData(rowData)
                 setAlertMessage(null);
             }
-        }
+            openMenu(compType, DETAIL_PARENTS[compType] ? rowData : null);
+        };
     }
     // Rendering Components
     function renderComponent() {
@@ -181,39 +174,39 @@ function BendaharaPage(props) {
         if (!canOpen(buttonSelect)) return null;
         switch (buttonSelect) {
             case "kelola-pengajuan":
-                return <KelolaPengajuan changeComponent={setButtonSelect} aksiData={setAksiData} />
+                return <KelolaPengajuan changeComponent={openMenu} />
             case "aksi-pengajuan":
-                return <AksiPengajuan fulldata={aksiData} changeComponent={setButtonSelect}/>
+                return <AksiPengajuan fulldata={detail} changeComponent={openMenu}/>
             case "monitoring-drpp":
-                return <MonitoringDrpp changeComponent={setButtonSelect} aksiData={setDrppData} sorotData={setDrppSorot} />
+                return <MonitoringDrpp changeComponent={openMenu} />
             case "aksi-drpp":
-                return <AksiDrpp fulldata={drppData} sorot={drppSorot} changeComponent={setButtonSelect} />
+                return <AksiDrpp fulldata={detail.row} sorot={detail.sorot} changeComponent={openMenu} />
             case "daftar-pengajuan":
                 return <DaftarPengajuan invisible={handleInvisibleComponent} userPagination={savedPagination} alertMessage={alertMessage} />;
             case "buat-pengajuan":
-                return <BuatPengajuan type="buat" changeComponent={setButtonSelect} alertMessage={setAlertMessage} />;
+                return <BuatPengajuan type="buat" changeComponent={openMenu} alertMessage={setAlertMessage} />;
             case "detail-pengajuan":
-                return <BuatPengajuan type="lihat" invisible={handleInvisibleComponent} passedData={antrianData} changeComponent={setButtonSelect} fallbackTo="daftar-pengajuan" />
+                return <BuatPengajuan type="lihat" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} fallbackTo="daftar-pengajuan" />
             case "edit-pengajuan":
-                return <BuatPengajuan type="edit" invisible={handleInvisibleComponent} passedData={antrianData} changeComponent={setButtonSelect} alertMessage={setAlertMessage} fallbackTo="daftar-pengajuan"/>
+                return <BuatPengajuan type="edit" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} alertMessage={setAlertMessage} fallbackTo="daftar-pengajuan"/>
             case "lihat-antrian":
                 return <LihatAntrian />
             case "SPM-bendahara":
                 return <InfoSPMBendahara />
             case "monitor-data-gaji":
-                return <MonitorPerubahanGaji changeComponent={setButtonSelect} alertMessage={alertMessage} editData={setDokumenGajiData} editSuratMasuk={setSuratMasukEditData} />
+                return <MonitorPerubahanGaji changeComponent={openMenu} alertMessage={alertMessage} />
             case "input-dokumen-gaji":
-                return <KirimDokumenGaji type="buat" changeComponent={setButtonSelect} alertMessage={setAlertMessage} />
-            case "pembayaran-bp":     return <PembayaranBp changeComponent={setButtonSelect} />
-            case "pembayaran-tup":    return <PembayaranTup changeComponent={setButtonSelect} />
+                return <KirimDokumenGaji type="buat" changeComponent={openMenu} alertMessage={setAlertMessage} />
+            case "pembayaran-bp":     return <PembayaranBp changeComponent={openMenu} />
+            case "pembayaran-tup":    return <PembayaranTup changeComponent={openMenu} />
             case "kelola-kkp":        return <KelolaKkp />
             case "layanan-gaji":      return <LayananGaji />
             case "edit-dokumen-gaji":
-                return <KirimDokumenGaji type="edit" passedData={dokumenGajiData} changeComponent={setButtonSelect} alertMessage={setAlertMessage} />
+                return <KirimDokumenGaji type="edit" passedData={detail} changeComponent={openMenu} alertMessage={setAlertMessage} />
             case "input-surat-masuk":
-                return <KirimDokumenGaji type="buat" editTarget="surat-masuk" changeComponent={setButtonSelect} alertMessage={setAlertMessage} />
+                return <KirimDokumenGaji type="buat" editTarget="surat-masuk" changeComponent={openMenu} alertMessage={setAlertMessage} />
             case "edit-surat-masuk":
-                return <KirimDokumenGaji type="edit" editTarget="surat-masuk" passedData={suratMasukEditData} changeComponent={setButtonSelect} alertMessage={setAlertMessage} />
+                return <KirimDokumenGaji type="edit" editTarget="surat-masuk" passedData={detail} changeComponent={openMenu} alertMessage={setAlertMessage} />
             default:
                 return null;
         }

@@ -62,7 +62,7 @@ export function WideTableCard(props) {
                         header={props.tableHead} content={props.tableContent} fullContent={props.fullContent}
                         sortTypes={props.sortTypes}
                         rowSelection={props.rowSelection}
-                        changeComponent={props.changeComponent} aksiData={props.aksiData}/>
+                        changeComponent={props.changeComponent}/>
                 </div>
             )}
         </div>
@@ -92,5 +92,4 @@ WideTableCard.propTypes = {
     }),
     fullContent: PropTypes.array,
     changeComponent: PropTypes.func,
-    aksiData: PropTypes.func,
 };

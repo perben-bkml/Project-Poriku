@@ -290,8 +290,7 @@ export function TableKelola(props) {
         const target = props.aksiTarget
             || (props.type === "kelola" ? "aksi-pengajuan" : props.type === "monitor" ? "aksi-drpp" : null);
         if (!target) return;
-        props.changeComponent(target)
-        props.aksiData(props.fullContent[index])
+        props.changeComponent(target, props.fullContent[index])
     }
 
     //For footers
@@ -803,7 +802,6 @@ TableKelola.propTypes = {
     aksiLabel: PropTypes.string,
     aksiTarget: PropTypes.string,
     changeComponent: PropTypes.func,
-    aksiData: PropTypes.func,
     coloredRow: PropTypes.arrayOf(PropTypes.arrayOf(PropTypes.string)),
     addColorData: PropTypes.func,
     filterActive: PropTypes.bool,

@@ -42,6 +42,11 @@
     grid-template-rows: auto 1fr;
 }
 
+/* Keep wide Daftar columns inside the table scroller instead of sizing the card grid. */
+.pengajuan.pengajuan-daftar {
+    grid-template-columns: minmax(0, 1fr);
+}
+
 .pengajuan-filter {
     background-color:none;
     margin: 8px 8px;
@@ -889,6 +894,11 @@ th:not([aria-sort]) .dp-sort-header svg {
 /* The table is wider than a narrow viewport; scroll it here rather than the page body */
 .dp-scroll {
     overflow-x: auto;
+}
+
+.pengajuan-daftar .dp-scroll:focus-visible {
+    outline: 2px solid var(--theme-accent, #00449C);
+    outline-offset: -2px;
 }
 
 .dp-table {

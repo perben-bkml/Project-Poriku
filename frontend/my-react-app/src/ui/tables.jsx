@@ -1482,7 +1482,7 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                 </label>
                 <TableZoomControls {...tableZoom} />
             </div>
-            <div className="dp-scroll">
+            <div className="dp-scroll" tabIndex={0} role="region" aria-label="Tabel Daftar Pengajuan">
                 <table className={layout.className ? `dp-table ${layout.className}` : "dp-table"} style={{ ...layout.style, zoom: scale }}>
                     {columns}
                     <thead>

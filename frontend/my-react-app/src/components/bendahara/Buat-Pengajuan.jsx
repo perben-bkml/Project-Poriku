@@ -34,8 +34,7 @@ const emptyCell = Array(21).fill("");
 const initialRow = [1, ...emptyCell];
 
 function BuatPengajuan(props) {
-    //Determining if this component is being used for viewing, editing, or creating new pengajuan
-    const [componentType, setComponentType] = useState("")
+    const componentType = props.type;
 
     //Use Context
     const { user } = useContext(AuthContext);
@@ -134,13 +133,6 @@ function BuatPengajuan(props) {
     const subjenisOptions = subjenisPengajuan[ajuan] || [];
     const subjenisRequired = subjenisOptions.length > 0 && componentType !== "lihat" && !isPjkCorrection;
 
-    // The form keeps its state when Bendahara-Page swaps between lihat/edit/buat, so a jenis
-    // left over from a reopened row can outlive the switch to composing. Snap it back to a
-    // jenis that is actually on offer, or the select would show one thing and submit another.
-    useEffect(() => {
-        if (isBuat && !jenisOptions.some(jenis => jenis.value === ajuan)) setAjuan(jenisOptions[0].value);
-    }, [isBuat, jenisOptions, ajuan]);
-
     // Verifikasi has no Request Tanggal; only jenis outside jenisBanyakBaris use a single row.
     // Only applies while composing - a reopened row already arrives in its own shape.
     useEffect(() => {
@@ -209,17 +201,15 @@ function BuatPengajuan(props) {
         setIsLoading2(false);
     }
     useEffect(() => {
-        const newComponentType = props.type;
-        setComponentType(newComponentType);
-        setSubjenis(newComponentType === "buat" ? "" : props.passedData?.[15] || "");
+        setSubjenis(componentType === "buat" ? "" : props.passedData?.[15] || "");
         setSubjenisError("");
         setTanggalGupError("");
 
         // LS Pegawai and LS Platform never wrote a table block, so there is nothing to fetch
-        if (newComponentType !== "buat" && !isTanpaTabel) {
+        if (componentType !== "buat" && !isTanpaTabel) {
             fetchAntrianTable();
         }
-    }, [props.type, isTanpaTabel, props.passedData]);
+    }, [componentType, isTanpaTabel, props.passedData]);
 
 
     // Resize on change so the number spinner and table stay in sync without waiting for blur.

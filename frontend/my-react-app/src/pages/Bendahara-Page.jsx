@@ -184,11 +184,11 @@ function BendaharaPage(props) {
             case "daftar-pengajuan":
                 return <DaftarPengajuan invisible={handleInvisibleComponent} userPagination={savedPagination} alertMessage={alertMessage} />;
             case "buat-pengajuan":
-                return <BuatPengajuan type="buat" changeComponent={openMenu} alertMessage={setAlertMessage} />;
+                return <BuatPengajuan key={buttonSelect} type="buat" changeComponent={openMenu} alertMessage={setAlertMessage} />;
             case "detail-pengajuan":
-                return <BuatPengajuan type="lihat" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} fallbackTo="daftar-pengajuan" />
+                return <BuatPengajuan key={buttonSelect} type="lihat" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} fallbackTo="daftar-pengajuan" />
             case "edit-pengajuan":
-                return <BuatPengajuan type="edit" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} alertMessage={setAlertMessage} fallbackTo="daftar-pengajuan"/>
+                return <BuatPengajuan key={buttonSelect} type="edit" invisible={handleInvisibleComponent} passedData={detail} changeComponent={openMenu} alertMessage={setAlertMessage} fallbackTo="daftar-pengajuan"/>
             case "lihat-antrian":
                 return <LihatAntrian />
             case "SPM-bendahara":

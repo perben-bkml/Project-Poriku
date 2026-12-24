@@ -89,7 +89,7 @@ export default function CekDrpp({noAntri, sourceId, tableData, tandaMak, disable
     const matchedRows = result?.indexes.map(index => tableData[index]) || [];
     return (
         <>
-            <button type="button" className="gup-toggle" onClick={openDialog} disabled={disabled}>Cek DRPP</button>
+            <button type="button" className="gup-toggle cek-dokumen-button" onClick={openDialog} disabled={disabled}>Cek DRPP</button>
             <Dialog open={open} onClose={() => setOpen(false)} fullWidth maxWidth="xl" aria-labelledby={`${dialogId}-title`}>
                 <DialogTitle id={`${dialogId}-title`}>Cek DRPP</DialogTitle>
                 <DialogContent dividers>

@@ -47,7 +47,7 @@ export default function CekFaDetail() {
 
     return (
         <>
-            <button type="button" className="gup-toggle" onClick={() => input.current.click()}>Cek FA Detail</button>
+            <button type="button" className="gup-toggle cek-dokumen-button" onClick={() => input.current.click()}>Cek FA Detail</button>
             <input type="file" accept=".pdf,.xlsx,.xls" hidden ref={input} onChange={selectFile} aria-label="Berkas FA Detail" />
             <Dialog open={Boolean(check)} onClose={close} fullWidth maxWidth="md"
                 aria-labelledby="cek-fa-detail-title" aria-describedby={check ? "cek-fa-detail-file" : undefined}

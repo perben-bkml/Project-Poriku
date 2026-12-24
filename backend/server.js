@@ -244,6 +244,7 @@ const ROUTE_ROLES = {
 
     // Pengujian PJK, Kelola PJK, Form Verifikasi
     "GET /verifikasi/pengujian-pjk": ADMIN,
+    "GET /verifikasi/cek-drpp": ADMIN,
     "GET /verifikasi/hasil-verif/pending": USER_ADMIN,
     "POST /verifikasi/aksi-pjk": ADMIN,
     "GET /verifikasi/cari-spm": ADMIN,
@@ -1368,6 +1369,11 @@ const STATUS_SUDAH_VERIFIKASI = [
 const STATUS_SUDAH_MAJU = ["Sudah Diajukan ke KPPN", "Sudah SP2D"];
 const STATUS_SUDAH_MAJU_VERIF = ["Siap Maju SPM", "Sudah SP2D"];
 const PJK_STATUS_INDEX = 5; // column F
+const pjkSudahVerifikasi = row =>
+    STATUS_SUDAH_MAJU_VERIF.includes(trimmed(row[PJK_STATUS_INDEX]))
+    || (filled(row[PJK_COLUMN.selesaiVerif])
+        && [row[PJK_COLUMN.substansi], row[PJK_COLUMN.kelengkapan]]
+            .every(value => PJK_VERIFIED_VALUES.includes(trimmed(value))));
 
 const pjkNeedsCorrection = row => [row[PJK_COLUMN.substansi], row[PJK_COLUMN.kelengkapan]]
     .some(value => trimmed(value).toLowerCase() === "ok catatan");
@@ -2685,6 +2691,7 @@ app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
 
         // Execute batch data update with backoff (preserves text format)
         await writeRanges(sheets, spreadsheetId, batchDataUpdates, "RAW");
+        if (flowConfig.key === "gup") forgetPjkDrppSheets(spreadsheetId);
         forgetSisaGup(spreadsheetId); // nominal or tanggal may have moved to another day
         forgetWriteTable(spreadsheetId);
         await tandaiRealisasiUsang(anggaranTahun(req));
@@ -2871,6 +2878,7 @@ app.delete("/bendahara/delete-ajuan", async (req, res) => {
         });
 
         console.log("Successfully delete data.")
+        if (flowConfig.key === "gup") forgetPjkDrppSheets(spreadsheetId);
         forgetSisaGup(spreadsheetId); // the day this row held is free again
         forgetWriteTable(spreadsheetId);
         await tandaiRealisasiUsang(anggaranTahun(req));
@@ -3085,9 +3093,10 @@ app.post("/bendahara/kelola-ajuan/ekspor-hari-ini", async (req, res) => {
 const AKSI_DRPP_LINK_RANGE = `'Write Antrian'!${AJUAN_FLOWS.gup.drppLinkColumn}`;
 const AKSI_DRPP_LINK_KEY = "aksiDrppPdf";
 const driveFolderIdDrpp = process.env.DRIVE_FOLDER_ID_DRPP?.trim();
+const DRPP_PDF_MAX_BYTES = 10 * 1024 * 1024;
 const uploadAksiDrpp = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 10 * 1024 * 1024, files: 10 },
+    limits: { fileSize: DRPP_PDF_MAX_BYTES, files: 10 },
 }).any();
 
 function handleAksiDrppUpload(req, res, next) {
@@ -3127,14 +3136,20 @@ function aksiDrppFiles(files, rows) {
 }
 
 // Column W has one line per numbered DRPP in column I, including gaps between PDFs.
+function aksiDrppLinkEntries(numbers, links) {
+    const urls = String(links ?? "").split("\n");
+    return String(numbers ?? "").split(",").map(trimmed).filter(Boolean).map((number, index) => {
+        const url = trimmed(urls[index]);
+        return {number, url: /^https:\/\/drive\.google\.com\//.test(url) ? url : ""};
+    });
+}
+
 function aksiDrppLinksByNumber(numbers, links) {
     const byNumber = new Map();
-    const urls = String(links ?? "").split("\n");
-    String(numbers ?? "").split(",").map(trimmed).filter(Boolean).forEach((number, index) => {
+    for (const {number, url} of aksiDrppLinkEntries(numbers, links)) {
         if (!byNumber.has(number)) byNumber.set(number, []);
-        const url = trimmed(urls[index]);
-        byNumber.get(number).push(/^https:\/\/drive\.google\.com\//.test(url) ? url : "");
-    });
+        byNumber.get(number).push(url);
+    }
     return byNumber;
 }
 
@@ -3311,6 +3326,7 @@ async function saveAksiPengajuan(req, res) {
             })),
             "USER_ENTERED",
         );
+        if (monitoringDrppData) forgetPjkDrppSheets(spreadsheetId);
         forgetSisaGup(spreadsheetId); // Tanggal Acc decides which day the row books
 
         // One RAW batch across both sheets. RAW because USER_ENTERED above would parse
@@ -3347,7 +3363,10 @@ async function saveAksiPengajuan(req, res) {
                 rawCells.push(cellAt(verifSheet, pjk.tanggalSp2d, mirrorMatch.row, sp2dValue));
             }
         }
-        if (rawCells.length) await writeRanges(sheets, spreadsheetId, rawCells, "RAW");
+        if (rawCells.length) {
+            await writeRanges(sheets, spreadsheetId, rawCells, "RAW");
+            if (monitoringDrppData && mirrorMatch) forgetPjkDrppSheets(spreadsheetId);
+        }
 
         // Handling Monitoring DRPP Sheet update
         if (monitoringDrppData) {
@@ -4713,15 +4732,11 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
             })
             .reverse();
 
-        const isVerified = value => PJK_VERIFIED_VALUES.includes(trimmed(value));
-
         // A row belongs to one section only, tested furthest stage first so it moves along
         // as it progresses and settles in Sudah Verifikasi
         const informasi = [], sedangVerif = [], sudahVerif = [];
         for (const row of rows) {
-            if (STATUS_SUDAH_MAJU_VERIF.includes(trimmed(row[PJK_STATUS_INDEX]))
-                || (filled(row[PJK_COLUMN.selesaiVerif])
-                    && isVerified(row[PJK_COLUMN.substansi]) && isVerified(row[PJK_COLUMN.kelengkapan]))) {
+            if (pjkSudahVerifikasi(row)) {
                 sudahVerif.push(row);
             } else if (filled(row[PJK_COLUMN.mulaiVerif])) {
                 sedangVerif.push(row);
@@ -4736,6 +4751,84 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
         res.status(500).json({ error: "Failed to fetch data." });
     }
 })
+
+const PJK_DRPP_SHEETS_TTL_MS = 15_000;
+const pjkDrppSheetsKey = spreadsheetId => `pjk-drpp-sheets|${spreadsheetId}`;
+const forgetPjkDrppSheets = spreadsheetId => pembayaranBpCache.delete(pjkDrppSheetsKey(spreadsheetId));
+
+function readPjkDrppSheets(spreadsheetId) {
+    // The catalog and PDF requests need the same workbook data to check eligibility and links.
+    return cached(pjkDrppSheetsKey(spreadsheetId), async () => {
+        const { data: { valueRanges } } = await readRanges(sheets, spreadsheetId, [
+            `'${AJUAN_FLOWS.verif.antrianSheet}'!A3:R`, "'Write Antrian'!A3:L",
+            `${AKSI_DRPP_LINK_RANGE}3:${AJUAN_FLOWS.gup.drppLinkColumn}`,
+        ]);
+        return valueRanges;
+    }, PJK_DRPP_SHEETS_TTL_MS);
+}
+
+const pjkDrppDownloads = new Map();
+
+function readPjkDrppPdf(fileId) {
+    // Share concurrent downloads of the same authorized file and release the entry on completion.
+    if (!pjkDrppDownloads.has(fileId)) {
+        const download = driveGaji.files.get({fileId, alt: "media", supportsAllDrives: true},
+            {responseType: "arraybuffer", maxContentLength: DRPP_PDF_MAX_BYTES})
+            .then(({data}) => Buffer.from(data))
+            .finally(() => pjkDrppDownloads.delete(fileId));
+        pjkDrppDownloads.set(fileId, download);
+    }
+    return pjkDrppDownloads.get(fileId);
+}
+
+app.get("/verifikasi/cek-drpp", async (req, res) => {
+    const { noAntri, sourceId, fileId } = req.query;
+    if (typeof noAntri !== "string" || !filled(noAntri) || typeof sourceId !== "string" || !filled(sourceId)
+        || (fileId !== undefined && (typeof fileId !== "string" || !/^[\w-]+$/.test(fileId)))) {
+        return res.status(400).json({ message: "Identitas pengajuan atau PDF DRPP tidak valid." });
+    }
+    res.set("Cache-Control", "private, no-store");
+    try {
+        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const valueRanges = await readPjkDrppSheets(spreadsheetId);
+        const mirrors = (valueRanges[0].values || []).filter(row => trimmed(row[0]) === trimmed(noAntri));
+        if (mirrors.length !== 1) return res.status(404).json({ message: "Pengajuan PJK tidak ditemukan." });
+        const [mirror] = mirrors;
+        const jenis = resolveJenis(mirror[3]);
+        if (jenis?.flow !== "gup" || !(pjkSudahVerifikasi(mirror) || monitorPjkEligible(mirror))) {
+            return res.status(403).json({ message: "Cek DRPP hanya tersedia untuk GUP/PTUP di Sudah Verifikasi atau Monitor PJK." });
+        }
+        const key = mirrorRowKey(mirror[1], mirror[2]);
+        const originals = (valueRanges[1].values || []).flatMap((row, index) =>
+            filled(row[0]) && mirrorRowKey(row[1], row[2]) === key
+                && resolveJenis(row[3])?.sheetValue === jenis.sheetValue && normalizeSatker(row[11]) === normalizeSatker(mirror[8])
+                ? [{row, index}] : []);
+        if (key === mirrorRowKey("", "") || originals.length !== 1 || trimmed(originals[0].row[0]) !== trimmed(sourceId)) {
+            return res.status(409).json({ message: "ID GUP tidak dapat dipastikan. Buka ulang pengajuan." });
+        }
+        const [{row, index}] = originals;
+        const entries = aksiDrppLinkEntries(row[8], valueRanges[2].values?.[index]?.[0])
+            .map(entry => ({ ...entry, fileId: driveFileIdFromLink(entry.url) }));
+        if (!fileId) return res.json({ entries });
+        if (!entries.some(entry => entry.fileId === fileId)) {
+            return res.status(404).json({ message: "PDF DRPP tidak lagi terhubung ke pengajuan ini. Buka ulang pengajuan." });
+        }
+        if (!await requireGajiDriveReady(res, "Token Cek DRPP")) return;
+        try {
+            const pdf = await readPjkDrppPdf(fileId);
+            if (pdf.length > DRPP_PDF_MAX_BYTES || !pdf.subarray(0, 1024).includes("%PDF-")) {
+                return res.status(422).json({ message: "Berkas DRPP harus berupa PDF dengan ukuran maksimal 10 MB." });
+            }
+            return res.type("application/pdf").send(pdf);
+        } catch (error) {
+            console.error("Gagal membaca PDF DRPP dari Drive:", error.code || error.message);
+            return res.status(502).json({ message: "PDF DRPP tidak dapat diunduh dari Google Drive." });
+        }
+    } catch (error) {
+        console.error("Gagal memuat rincian Cek DRPP:", error.code || error.message);
+        return res.status(500).json({ message: "Rincian DRPP pengajuan gagal dimuat." });
+    }
+});
 
 // Which rows are still generating a PDF. In memory only, so polling this costs no Sheets quota
 app.get("/verifikasi/hasil-verif/pending", (req, res) => {
@@ -4965,6 +5058,7 @@ app.post("/verifikasi/aksi-pjk", async (req, res) => {
             }));
         }
         await writeRanges(sheets, spreadsheetId, updates.map(toWrite), "USER_ENTERED");
+        if (resolveJenis(previousRow[3])?.flow === "gup") forgetPjkDrppSheets(spreadsheetId);
         const rawUpdates = [];
         if (updateSp2d && sp2dValue !== "") rawUpdates.push(toWrite([`${pjk.tanggalSp2d}${rowIndex}`, sp2dValue]));
         const deadlineIndex = verifFlow.deadlineColumn.charCodeAt(0) - 65;
@@ -8356,9 +8450,12 @@ function cached(key, produce, ttl = PEMBAYARAN_BP_CACHE_TTL_MS) {
     const hit = pembayaranBpCache.get(key);
     if (hit && hit.expires > Date.now()) return hit.value;
     const value = produce();
-    pembayaranBpCache.set(key, { value, expires: Date.now() + ttl });
+    const entry = { value, expires: Date.now() + ttl };
+    pembayaranBpCache.set(key, entry);
     // Never remember a rejection, or one blip poisons the cache for 5 minutes
-    Promise.resolve(value).catch(() => pembayaranBpCache.delete(key));
+    Promise.resolve(value).catch(() => {
+        if (pembayaranBpCache.get(key) === entry) pembayaranBpCache.delete(key);
+    });
     return value;
 }
 

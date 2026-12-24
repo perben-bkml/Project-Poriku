@@ -93,7 +93,8 @@ function VerifikasiPage(props) {
             case "pengujian-PJK":
                 return <PengujianPJK changeComponent={openMenu} />;
             case "aksi-verif-PJK":
-                return <AksiVerifPJK fulldata={pjkData} changeComponent={openMenu} />;
+                return <AksiVerifPJK fulldata={pjkData.row ?? pjkData} changeComponent={openMenu}
+                    allowDrppCheck={["sudah-verifikasi", "monitor"].includes(pjkData.section)} />;
             case "form-verifikasi":
                 return <FormVerifikasi changeComponent={openMenu}/>;
             case "monitor-PJK":

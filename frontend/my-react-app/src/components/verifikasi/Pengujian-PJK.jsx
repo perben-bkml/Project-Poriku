@@ -362,7 +362,7 @@ function PengujianPJK(props) {
                     tableContent={project(active.rows, active.columns)}
                     sortTypes={active.columns.map(sortType)}
                     fullContent={active.rows} loading={isLoading}
-                    changeComponent={props.changeComponent}/>
+                    changeComponent={(menu, row) => props.changeComponent(menu, { row, section: active.id })}/>
             )}
         </div>
     )

@@ -2176,13 +2176,12 @@ input[type="number"]::-webkit-inner-spin-button {
     cursor: pointer;
 }
 
-/* Keep repair review outside the fixed verification grid and its spanning Catatan field. */
 .pjk-repair-review {
+    grid-column: 1 / -1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 10px 20px;
-    margin: 12px 35px 20px;
     font-size: 1.05rem;
     color: var(--theme-ink-00204a, #00204A);
 }
@@ -2464,6 +2463,37 @@ input[type="number"]::-webkit-inner-spin-button {
     font-size: 1.2rem;
     font-weight: 500;
     margin-bottom: 30px;
+}
+
+.pjk-attachment-row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+    row-gap: 8px;
+    margin-bottom: 10px;
+}
+
+.pjk-attachment-correction {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.pjk-attachment-actions {
+    grid-column: 1 / span 2;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+
+.pjk-attachment-drpp {
+    grid-column: 3;
+}
+
+.kelola-tabs.cek-drpp-tabs {
+    width: 100%;
+    margin: 0;
 }
 
 /* For Aksi-Drpp.jsx */

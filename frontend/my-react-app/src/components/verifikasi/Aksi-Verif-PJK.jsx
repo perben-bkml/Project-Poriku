@@ -5,6 +5,7 @@ import { columns, ringkasColumns, ringkasLabels, pjkInfoHeadData, pjkStatusOptio
 import { TableKelola, TableInfoAntri } from "../../ui/tables.jsx";
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
+import CekDrpp from "./Cek-DRPP.jsx";
 
 const FIELD = {
     no: 0, timestamp: 1, nama: 2, jenis: 3, nominal: 4, spp: 6,
@@ -46,7 +47,9 @@ function AksiVerifPJK(props) {
     // A GUP/PTUP block is the full table; every other jenis stores the cropped one
     const sourceId = props.fulldata[FIELD.sourceId];
     // Only an LS pengajuan ever goes on to SPM
-    const bolehMajuSpm = jenisMajuSpm.has(jenisValueFromLabel(props.fulldata[FIELD.jenis]));
+    const jenis = jenisValueFromLabel(props.fulldata[FIELD.jenis]);
+    const bolehMajuSpm = jenisMajuSpm.has(jenis);
+    const canCheckDrpp = props.allowDrppCheck && sourceId && ["gup", "ptup"].includes(jenis);
     const tableHeader = useMemo(
         () => sourceId
             ? columns
@@ -207,22 +210,28 @@ function AksiVerifPJK(props) {
                                 onDoubleClick={() => handleInputChange({name: "tgl_sp2d", value: ""})}/>
                         </>}
                     </>}
-                </div>
-                {canReviewRepair && <div className="pjk-repair-review">
-                    <label htmlFor="review-perbaikan">Penilaian Perbaikan</label>
-                    <select id="review-perbaikan" className="type-btn" value={repairDecision}
-                            onChange={event => setRepairDecision(event.target.value)}>
-                        <option value="">Pilih OK atau Tolak</option>
-                        {pjkRepairOptions.map(option => <option key={option} value={option}>{option}</option>)}
-                    </select>
-                </div>}
+                    {canReviewRepair && <div className="pjk-repair-review">
+                        <label htmlFor="review-perbaikan">Penilaian Perbaikan</label>
+                        <select id="review-perbaikan" className="type-btn" value={repairDecision}
+                                onChange={event => setRepairDecision(event.target.value)}>
+                            <option value="">Pilih OK atau Tolak</option>
+                            {pjkRepairOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                        </select>
+                    </div>}
 
-                <div className="lampiran-aksi-pengajuan">
-                    {props.fulldata[FIELD.correctionLink] && <p>Perbaikan PJK: <a
-                        href={props.fulldata[FIELD.correctionLink]} target="_blank" rel="noopener noreferrer">Lihat Dokumen Perbaikan</a></p>}
-                    <p>Lampiran: <span className={"padd-span-bend"}/>{ pjkData.lampiran ?
-                        <a href={pjkData.lampiran} target={"_blank"} rel="noopener noreferrer">Klik disini</a> : <a>-</a> }
-                    </p>
+                    <div className="pjk-attachment-row">
+                        {props.fulldata[FIELD.correctionLink] && <p className="pjk-attachment-correction">Perbaikan PJK: <a
+                            href={props.fulldata[FIELD.correctionLink]} target="_blank" rel="noopener noreferrer">Lihat Dokumen Perbaikan</a></p>}
+                        <div className="pjk-attachment-actions">
+                            <span>Lampiran:</span>
+                            {pjkData.lampiran ?
+                                <a href={pjkData.lampiran} target="_blank" rel="noopener noreferrer">Klik disini</a> : <span>-</span>}
+                        </div>
+                        {canCheckDrpp && <div className="pjk-attachment-drpp">
+                            <CekDrpp noAntri={props.fulldata[FIELD.no]} sourceId={sourceId}
+                                tableData={tableData} tandaMak={tandaMak} disabled={isTableLoading}/>
+                        </div>}
+                    </div>
                 </div>
                 <div className="form-submit aksi-submit">
                     <input className={"button-reject"} type="button" value="Kembali" onClick={() => props.changeComponent("pengujian-PJK")}/>
@@ -248,6 +257,7 @@ function AksiVerifPJK(props) {
 }
 
 AksiVerifPJK.propTypes = {
+    allowDrppCheck: PropTypes.bool,
     fulldata: PropTypes.arrayOf(PropTypes.oneOfType([
         PropTypes.string,
         PropTypes.number

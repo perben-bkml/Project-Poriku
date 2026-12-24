@@ -193,27 +193,35 @@ function AksiPengajuan(props) {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (!file || !docsLoaded || readingPdf.current) return;
+        if (file.size > 10 * 1024 * 1024) {
+            setPdfStatus({index, message: "Ukuran PDF DRPP melebihi 10 MB."});
+            return;
+        }
 
         readingPdf.current = true;
         setIsReadingPdf(true);
         setPdfStatus({index, message: "Membaca PDF DRPP…"});
         try {
+            if (!(await file.slice(0, 1024).text()).includes("%PDF-")) {
+                setPdfStatus({index, message: "Berkas DRPP harus berformat PDF."});
+                return;
+            }
+            setDocumentData(rows => rows.map((row, rowIndex) => rowIndex === index
+                ? {...row, drppFile: file} : row));
             const {readDrppPdf} = await import("../../lib/drppPdf.js");
             const {drpp, nominal, hasText} = await readDrppPdf(file);
-            if (drpp !== null || nominal !== null) {
-                setDocumentData(rows => rows.map((row, rowIndex) => rowIndex === index ? {
-                    ...row,
-                    drpp: drpp ?? row.drpp,
-                    nominal: nominal === null ? row.nominal : numberFormats(nominal),
-                } : row));
-            }
+            setDocumentData(rows => rows.map((row, rowIndex) => rowIndex === index ? {
+                ...row,
+                drpp: drpp ?? row.drpp,
+                nominal: nominal === null ? row.nominal : numberFormats(nominal),
+            } : row));
             const missing = [drpp === null && "Nomor DRPP", nominal === null && "Jumlah SPP"].filter(Boolean);
             let message = "Nomor DRPP dan Nominal sudah diisi. Periksa sebelum menyimpan.";
             if (!hasText) message = "PDF tidak berisi teks yang dapat dibaca. Isi Nomor DRPP dan Nominal secara manual.";
             else if (missing.length) message = `${missing.join(" dan ")} tidak dapat dipastikan dari PDF. Periksa atau isi secara manual.`;
             setPdfStatus({index, message});
         } catch {
-            setPdfStatus({index, message: "PDF DRPP tidak dapat dibaca. Pilih PDF lain atau isi secara manual."});
+            setPdfStatus({index, message: "PDF DRPP tidak dapat dibaca otomatis. Periksa Nomor DRPP dan Nominal atau isi secara manual."});
         } finally {
             readingPdf.current = false;
             setIsReadingPdf(false);
@@ -268,7 +276,10 @@ function AksiPengajuan(props) {
         try {
             if (docsLoaded) {
                 const {data}=await apiClient.post('/bendahara/aksi-ajuan/pembayaran-bp-preview',{
-                    transId:props.fulldata[0],documentData,drppProcess,tanggalSp2d,
+                    transId:props.fulldata[0],drppProcess,tanggalSp2d,
+                    documentData: documentData.map(({drpp, nominal, spp, spm, spmUnresolved}) => (
+                        {drpp, nominal, spp, spm, spmUnresolved}
+                    )),
                 });
                 setBpPreview(data);
             } else setBpPreview(null);
@@ -354,6 +365,7 @@ function AksiPengajuan(props) {
                     nominal: String(row?.nominal ?? ''),
                     spp: String(row?.spp ?? ''),
                     spm: String(row?.spm ?? ''),
+                    drppLink: row.drppLink || "",
                 })),
                 drppProcess: Boolean(drppProcess),
                 tanggalSp2d: String(tanggalSp2d ?? ''),
@@ -363,10 +375,26 @@ function AksiPengajuan(props) {
         try {
             setIsPopup(false);
             setIsLoading(true);
-            const result = await apiClient.post('/bendahara/aksi-ajuan', sendData)
+            let body = sendData;
+            if (docsLoaded && docRows.some(row => row.drppFile)) {
+                body = new FormData();
+                body.append("data", JSON.stringify(sendData));
+                docRows.forEach((row, index) => {
+                    if (row.drppFile) body.append(`fileDrpp-${index}`, row.drppFile);
+                });
+            }
+            const result = await apiClient.post('/bendahara/aksi-ajuan', body)
             if (result.status === 200) {
                 // Stay put when Pembayaran BP was not written, or the admin never sees it
-                if (result.data?.warning) return setWarning(result.data.warning)
+                if (result.data?.warning) {
+                    if (docsLoaded && drppProcess && result.data.drppLinks) {
+                        setDocumentData(rows => rows.map((row, index) => ({
+                            ...row, drppFile: null, drppLink: result.data.drppLinks[index] || "",
+                        })));
+                        setPdfStatus(null);
+                    }
+                    return setWarning(result.data.warning);
+                }
                 props.changeComponent("kelola-pengajuan")
             }
         } catch (error) {
@@ -461,6 +489,15 @@ function AksiPengajuan(props) {
                             <label htmlFor={`drpp-pdf-${index}`}>PDF DRPP · Baris {index + 1}</label>
                             <input id={`drpp-pdf-${index}`} type="file" accept=".pdf,application/pdf"
                                 disabled={!docsLoaded} onChange={event => importDrppPdf(event, index)}/>
+                            {row.drppLink && <a href={row.drppLink} target="_blank" rel="noopener noreferrer">Lihat PDF DRPP</a>}
+                            {row.drppFile && <>
+                                <span>{row.drppFile.name} akan diunggah saat disimpan.</span>
+                                <button type="button" onClick={() => {
+                                    setDocumentData(rows => rows.map((item, rowIndex) => rowIndex === index
+                                        ? {...item, drppFile: null} : item));
+                                    if (pdfStatus?.index === index) setPdfStatus(null);
+                                }}>Batal unggah</button>
+                            </>}
                             <span role="status">{pdfStatus?.index === index ? pdfStatus.message : ""}</span>
                         </div>
                     </div>

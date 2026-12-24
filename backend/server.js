@@ -1290,6 +1290,7 @@ const AJUAN_FLOWS = {
         // Past the canonical width, so widening the read cannot shift an existing index
         perbaikanColumn: "U",
         adminPengubahColumn: "V",
+        drppLinkColumn: "W",
         tableColumnCount: 22,
         hasRequestTanggal: true,
         antrianMap: null, // already the canonical layout
@@ -1822,13 +1823,13 @@ function handleAjuanUpload(req, res, next) {
     });
 }
 
-async function uploadToDriveFolder(uploadFile, folderId, fileName) {
+async function uploadToDriveFolder(uploadFile, folderId, fileName, appProperties) {
     const bufferStream = new stream.Readable();
     bufferStream.push(uploadFile.buffer);
     bufferStream.push(null);
 
     const driveResponse = await driveGaji.files.create({
-        requestBody: { name: fileName || uploadFile.originalname, parents: [folderId] },
+        requestBody: { name: fileName || uploadFile.originalname, parents: [folderId], appProperties },
         media: { mimeType: uploadFile.mimetype, body: bufferStream },
         fields: "webViewLink",
         supportsAllDrives: true,
@@ -3081,6 +3082,79 @@ app.post("/bendahara/kelola-ajuan/ekspor-hari-ini", async (req, res) => {
     }
 });
 
+const AKSI_DRPP_LINK_RANGE = `'Write Antrian'!${AJUAN_FLOWS.gup.drppLinkColumn}`;
+const AKSI_DRPP_LINK_KEY = "aksiDrppPdf";
+const driveFolderIdDrpp = process.env.DRIVE_FOLDER_ID_DRPP?.trim();
+const uploadAksiDrpp = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 10 * 1024 * 1024, files: 10 },
+}).any();
+
+function handleAksiDrppUpload(req, res, next) {
+    if (!req.is("multipart/form-data")) return next();
+    uploadAksiDrpp(req, res, (error) => {
+        if (error) {
+            const message = error.code === "LIMIT_FILE_SIZE" ? "Ukuran PDF DRPP melebihi 10 MB."
+                : error.code === "LIMIT_FILE_COUNT" ? "Maksimal 10 PDF DRPP per penyimpanan."
+                : "Unggahan PDF DRPP tidak valid.";
+            return res.status(400).json({ message });
+        }
+        try {
+            const body = JSON.parse(req.body.data);
+            if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
+            req.body = body;
+        } catch {
+            return res.status(400).json({ message: "Data pengajuan tidak valid." });
+        }
+        next();
+    });
+}
+
+function aksiDrppFiles(files, rows) {
+    const uploads = new Map();
+    for (const file of files || []) {
+        const match = /^fileDrpp-(0|[1-9]\d*)$/.exec(file.fieldname);
+        const index = match ? Number(match[1]) : -1;
+        if (!filled(rows[index]?.drpp) || uploads.has(index)) {
+            throw aksiBpError("Setiap PDF DRPP harus memiliki baris dan Nomor DRPP.");
+        }
+        if (!file.buffer.subarray(0, 1024).includes("%PDF-")) {
+            throw aksiBpError("Berkas DRPP harus berformat PDF.");
+        }
+        uploads.set(index, { ...file, mimetype: "application/pdf" });
+    }
+    return uploads;
+}
+
+// Column W has one line per numbered DRPP in column I, including gaps between PDFs.
+function aksiDrppLinksByNumber(numbers, links) {
+    const byNumber = new Map();
+    const urls = String(links ?? "").split("\n");
+    String(numbers ?? "").split(",").map(trimmed).filter(Boolean).forEach((number, index) => {
+        if (!byNumber.has(number)) byNumber.set(number, []);
+        const url = trimmed(urls[index]);
+        byNumber.get(number).push(/^https:\/\/drive\.google\.com\//.test(url) ? url : "");
+    });
+    return byNumber;
+}
+
+async function uploadAksiDrppPdf(file, spreadsheetId, transId, drpp) {
+    // A retry after a pending or failed Sheets write can reuse the Drive file.
+    const key = createHash("sha256").update(JSON.stringify([spreadsheetId, transId, drpp]))
+        .update(file.buffer).digest("hex");
+    const existing = await driveGaji.files.list({
+        q: `'${driveFolderIdDrpp}' in parents and trashed = false and appProperties has { key='${AKSI_DRPP_LINK_KEY}' and value='${key}' }`,
+        fields: "files(webViewLink)",
+        supportsAllDrives: true,
+        includeItemsFromAllDrives: true,
+    });
+    const link = existing.data.files?.find(item => item.webViewLink)?.webViewLink
+        || await uploadToDriveFolder(file, driveFolderIdDrpp,
+            `DRPP ${safePart(drpp)} - ${safePart(transId)}.pdf`, { [AKSI_DRPP_LINK_KEY]: key });
+    if (!link) throw new Error("Drive belum mengembalikan tautan PDF DRPP.");
+    return link;
+}
+
 //Aksi-Pengajuan Handler
 async function saveAksiPengajuan(req, res) {
     try {
@@ -3092,6 +3166,10 @@ async function saveAksiPengajuan(req, res) {
 
         const {no_antri, ajuan_verifikasi, tgl_verifikasi, status_pajak, sedia_anggaran, tgl_setuju, drpp, spp, spm, catatan} = updatedAntriData;
         if (!trimmed(no_antri)) throw aksiBpError('Identitas pengajuan wajib diisi.');
+        const activeDrppRows = monitoringDrppData && drppProcess !== false && Array.isArray(documentData)
+            ? documentData : [];
+        const drppUploads = aksiDrppFiles(req.files, activeDrppRows);
+        const hasDrppRows = Boolean(monitoringDrppData && documentData !== undefined);
 
         //Handling Write Antrian Sheet update with backoff
         // A:N so the pre-update satker (L) and pajak/anggaran status (M/N) are
@@ -3105,6 +3183,7 @@ async function saveAksiPengajuan(req, res) {
                 "'Write Antrian'!A:R",
                 `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.antrianLastColumn}`,
                 ...(monitoringDrppData ? [`'Monitoring DRPP'!B:${DRPP_ADMIN_COLUMN}`] : []),
+                ...(hasDrppRows ? [`${AKSI_DRPP_LINK_RANGE}:${AJUAN_FLOWS.gup.drppLinkColumn}`] : []),
             ],
         );
 
@@ -3142,7 +3221,6 @@ async function saveAksiPengajuan(req, res) {
                     const error=aksiBpError('Data Pembayaran BP berubah atau Nomor SPM sudah ada. Periksa penambahan nominal dan konfirmasi kembali.',409);
                     error.code='BP_CONFIRMATION_REQUIRED';error.preview=publicAksiBpPreview(preparedBp);throw error;
                 }
-                await registerAksiBpContributions(preparedBp);
             } else if (preparedBp.plan && req.body.skipPembayaranBp) {
                 const matchedSpms=[...new Set((drppProcess===false ? [] : documentData).map(row=>spmDigits(row?.spm)).filter(Boolean))];
                 if (!matchedSpms.length) throw aksiBpError('Nomor SPM yang sudah ada tidak ditemukan pada rincian DRPP. Muat ulang sebelum menyimpan.',409);
@@ -3155,6 +3233,35 @@ async function saveAksiPengajuan(req, res) {
                 preparedBp.existingTanggalSp2d=dates[0];
             }
         }
+
+        const oldDrppLinks = getAntrianResponse.data.valueRanges[3]?.values?.[rowIndex - 1]?.[0] ?? "";
+        const savedByNumber = aksiDrppLinksByNumber(previousAntrianRow[8], oldDrppLinks);
+        const savedLinks = new Set([...savedByNumber.values()].flat().filter(Boolean));
+        const drppLinks = activeDrppRows.map(row => {
+            const savedLink = savedByNumber.get(trimmed(row.drpp))?.shift() || "";
+            return filled(row.drpp) && savedLinks.has(row.drppLink) ? row.drppLink : savedLink;
+        });
+        if ((drppUploads.size || drppLinks.some(Boolean)) && activeDrppRows.some(row => trimmed(row.drpp).includes(","))) {
+            throw aksiBpError("Nomor DRPP tidak boleh mengandung koma jika ada PDF DRPP.");
+        }
+        if (drppUploads.size) {
+            if (!driveFolderIdDrpp) {
+                console.error("DRIVE_FOLDER_ID_DRPP belum diatur - upload PDF DRPP dibatalkan.");
+                throw aksiBpError("Folder penyimpanan PDF DRPP belum dikonfigurasi. Hubungi admin.", 503);
+            }
+            try {
+                if (!await requireGajiDriveReady(res, "Token PDF DRPP")) return;
+                for (const [index, file] of drppUploads) {
+                    drppLinks[index] = await uploadAksiDrppPdf(file, spreadsheetId, trimmed(no_antri), trimmed(activeDrppRows[index].drpp));
+                }
+            } catch (error) {
+                console.error("Gagal mengunggah PDF DRPP:", error.code || error.message);
+                throw aksiBpError("Gagal mengunggah PDF DRPP ke Google Drive. Silakan coba lagi.", 502);
+            }
+        }
+        const drppLinkCell = drppLinks.filter((_, index) => filled(activeDrppRows[index].drpp))
+            .join("\n").trimEnd();
+        if (preparedBp?.plan && !preparedBp.skipBpWrite) await registerAksiBpContributions(preparedBp);
 
         const ajuanVerifikasiValue = ajuan_verifikasi === "TRUE" ? getFormattedDate().fullDateFormat : "";
 
@@ -3176,7 +3283,10 @@ async function saveAksiPengajuan(req, res) {
             [`'Write Antrian'!M${rowIndex}`, status_pajak],
             [`'Write Antrian'!N${rowIndex}`, sedia_anggaran],
             [`'Write Antrian'!G${rowIndex}`, tgl_setuju],
-            monitoringDrppData ? [`'Write Antrian'!I${rowIndex}`, drpp] : null,
+            monitoringDrppData ? [`'Write Antrian'!I${rowIndex}`, drppLinkCell
+                ? `'${activeDrppRows.map(row => trimmed(row.drpp)).filter(Boolean).join(", ")}` : drpp] : null,
+            hasDrppRows && drppLinkCell !== oldDrppLinks
+                ? [`${AKSI_DRPP_LINK_RANGE}${rowIndex}`, drppLinkCell ? `'${drppLinkCell}` : ""] : null,
             monitoringDrppData ? [`'Write Antrian'!J${rowIndex}`, spp] : null,
             monitoringDrppData ? [`'Write Antrian'!K${rowIndex}`, spm] : null,
             [`'Write Antrian'!Q${rowIndex}`, catatan],
@@ -3404,7 +3514,7 @@ async function saveAksiPengajuan(req, res) {
             console.error("Gagal menulis notifikasi (aksi-ajuan):", notifError);
         }
 
-        res.json({ message: "Data updated successfully!", warning });
+        res.json({ message: "Data updated successfully!", warning, drppLinks });
 
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({message:error.message,code:error.code,preview:error.preview});
@@ -3421,7 +3531,7 @@ function queueDrppWrite(req, task) {
         : queuePembayaranBpWrite(getSpreadsheetId(req, "AJUAN"), task);
 }
 
-app.post('/bendahara/aksi-ajuan',async(req,res)=>{
+app.post('/bendahara/aksi-ajuan',handleAksiDrppUpload,async(req,res)=>{
     try {
         if (req.body.documentData !== undefined || req.body.monitoringDrppData) {
             await queueDrppWrite(req, () => saveAksiPengajuan(req, res));
@@ -3445,10 +3555,13 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
     try {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
         // Fetch the relevant columns with backoff
-        const range = "Monitoring DRPP!B2:G";
-        const sheetResponse = await readRange(sheets, spreadsheetId, range);
-
-        const rows = sheetResponse.data.values || [];
+        const {data: {valueRanges}} = await readRanges(sheets, spreadsheetId, [
+            "Monitoring DRPP!B2:G", "'Write Antrian'!A3:A", "'Write Antrian'!I3:I",
+            `${AKSI_DRPP_LINK_RANGE}3:${AJUAN_FLOWS.gup.drppLinkColumn}`,
+        ]);
+        const queueIndex = (valueRanges[1].values || []).findIndex(row => trimmed(row[0]) === trimmed(trans_id));
+        const drppLinks = aksiDrppLinksByNumber(valueRanges[2].values?.[queueIndex]?.[0], valueRanges[3].values?.[queueIndex]?.[0]);
+        const rows = valueRanges[0].values || [];
         let matchedRows = [];
         let found = false; // Flag to check if we found trans_id
 
@@ -3487,7 +3600,8 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
             const index=details.findIndex(d=>d.drpp===trimmed(row.drpp) && d.spp===trimmed(row.spp));
             const saved=index>=0 ? details.splice(index,1)[0].spm : null;
             const resolved=saved ?? (numbers.length===1 ? numbers[0] : numbers.find(n=>spmDigits(n)===spmDigits(row.spp)) || '');
-            return {...row,spm:resolved,spmUnresolved:Boolean(numbers.length && !resolved)};
+            return {...row,spm:resolved,spmUnresolved:Boolean(numbers.length && !resolved),
+                drppLink:drppLinks.get(trimmed(row.drpp))?.shift() || ""};
         });
         matchedRows.push(...details.filter(d=>!d.drpp && d.nominal!==undefined).map(d=>({...d,spmUnresolved:false})));
         return res.status(200).json({data:matchedRows,warning:matchedRows.some(r=>r.spmUnresolved)

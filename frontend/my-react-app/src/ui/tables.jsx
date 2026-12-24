@@ -26,6 +26,9 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Button from '@mui/material/Button';
 // Components
 import LoadingAnimate from './loading';
+import TableZoomControls from './TableZoomControls.jsx';
+import ZoomTableContainer from './ZoomTableContainer.jsx';
+import useTableZoom from '../lib/useTableZoom.js';
 import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal } from '../components/bendahara/head-data.js';
 import { anggaranSebabLabel, anggaranTandaMak, tandaMakPesan } from '../components/verifikasi/head-data.js';
 import { sortTableRows } from '../lib/tableSort.js';
@@ -53,13 +56,13 @@ SortHeaderButton.propTypes = {
     onClick: PropTypes.func.isRequired,
 };
 
-function useSortColumnWidths() {
+function useSortColumnWidths(zoom = 1) {
     const headerRef = useRef(null);
     const [widths, setWidths] = useState(null);
     const lockWidths = () => {
         // Rows on another page can have longer values. Capture the current widths once.
         if (!widths && headerRef.current) {
-            setWidths(Array.from(headerRef.current.cells, cell => cell.getBoundingClientRect().width));
+            setWidths(Array.from(headerRef.current.cells, cell => cell.getBoundingClientRect().width / zoom));
         }
     };
     const layout = widths ? {
@@ -91,6 +94,7 @@ const spmCell = (cell) => {
 };
 
 export function TableSpmBendahara(props) {
+    const tableZoom = useTableZoom(props.zoomId);
     // State for pagination
     const [page, setPage] = useState(0);
     const [rowsPerPage, setRowsPerPage] = useState(rowsPerPageOptions[0]);
@@ -108,7 +112,7 @@ export function TableSpmBendahara(props) {
 
     return (
         <div className="dp-table-card">
-            <div className="dp-toolbar">
+            <div className="dp-toolbar dp-toolbar-with-zoom">
                 <span className="dp-toolbar-info">Halaman {halaman + 1} dari {jumlahHalaman}</span>
                 <label className="dp-perpage">
                     Baris per halaman
@@ -116,9 +120,10 @@ export function TableSpmBendahara(props) {
                         {rowsPerPageOptions.map(option => <option key={option} value={option}>{option}</option>)}
                     </select>
                 </label>
+                <TableZoomControls {...tableZoom} />
             </div>
             <TableContainer className="dp-scroll">
-                <Table>
+                <Table style={{ zoom: tableZoom.zoom / 100 }}>
                     <TableHead>
                         <TableRow>
                             {head.map((col, colIndex) => (
@@ -154,6 +159,11 @@ export function TableSpmBendahara(props) {
     )
 }
 
+TableSpmBendahara.propTypes = {
+    zoomId: PropTypes.string.isRequired,
+    tableData: PropTypes.array.isRequired,
+};
+
 //Kelola-Pengajuan.jsx & Aksi-Pengajuan.jsx
 export function TableKelola(props) {
     //State
@@ -161,12 +171,16 @@ export function TableKelola(props) {
     const [page, setPage] = useState(0)
     const [rowsPerPage, setRowsPerPage] = useState(10)
     const [sort, setSort] = useState(null);
-    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths();
+    const tableZoom = useTableZoom(props.zoomId);
+    const { zoom } = tableZoom;
+    const scale = zoom / 100;
+    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths(scale);
     const [sudahVerifSum, setSudahVerifSum] = useState("0");
     const [checkedItems, setCheckedItems] = useState(new Set());
     const mousePositionRef = useRef({ x: 0, y: 0 });
     const popupRef = useRef(null);
     const tableContainerRef = useRef(null);
+    const tableRegionRef = useRef(null);
     // Which sorot has already been scrolled to, so re-renders do not keep yanking the view
     const sorotTerpakaiRef = useRef(null);
 
@@ -185,7 +199,7 @@ export function TableKelola(props) {
 
         const handleClickOutside = (event) => {
             // Check if click is outside the table container
-            if (tableContainerRef.current && !tableContainerRef.current.contains(event.target)) {
+            if (tableRegionRef.current && !tableRegionRef.current.contains(event.target)) {
                 // Reset checkboxes and sum
                 setCheckedItems(new Set());
                 setSudahVerifSum("0");
@@ -642,9 +656,9 @@ export function TableKelola(props) {
         : (event, value) => setPage(value - 1);
 
     return (
-        <div style={{ position: 'relative' }} className={gayaDaftar ? "dp-table-card" : undefined}>
+        <div ref={tableRegionRef} style={{ position: 'relative' }} className={gayaDaftar ? "dp-table-card" : undefined}>
         {berhalaman &&
-        <div className="dp-toolbar">
+        <div className={props.zoomId ? "dp-toolbar dp-toolbar-with-zoom" : "dp-toolbar"}>
             <span className="dp-toolbar-info">Halaman {halaman + 1} dari {jumlahHalaman}</span>
             <label className="dp-perpage">
                 Baris per halaman
@@ -652,7 +666,11 @@ export function TableKelola(props) {
                     {rowsPerPageOptions.map(option => <option key={option} value={option}>{option}</option>)}
                 </select>
             </label>
+            {props.zoomId && <TableZoomControls {...tableZoom} />}
         </div>}
+        {!berhalaman && props.zoomId && (
+            <div className="table-zoom-toolbar"><TableZoomControls {...tableZoom} /></div>
+        )}
         <TableContainer 
             ref={tableContainerRef}
             sx={gayaDaftar
@@ -660,7 +678,9 @@ export function TableKelola(props) {
                 : { maxWidth: "96%", margin: "auto", borderRadius: "10px",
                     border: "0.8px solid var(--theme-border, rgb(236, 236, 236))", maxHeight: 900, overflowX: 'auto' }}
             onMouseMove={handleMouseMove}>
-            <Table stickyHeader aria-label="sticky table" {...layout} sx={{transform: "translateZ(0)"}}>
+            <Table stickyHeader aria-label="sticky table" {...layout}
+                style={zoom === 100 ? layout.style : { ...layout.style, zoom: scale }}
+                sx={{transform: "translateZ(0)"}}>
                 {columns}
                 <TableHead>
                     <TableRow ref={sortTypes ? headerRef : undefined}
@@ -784,6 +804,7 @@ export function TableKelola(props) {
 
 TableKelola.propTypes = {
     type: PropTypes.string,
+    zoomId: PropTypes.string,
     tandaMak: PropTypes.object,
     header: PropTypes.array,
     content: PropTypes.array,
@@ -822,9 +843,15 @@ TableKelola.propTypes = {
 };
 
 export function TableInfoAntri(props) {
+    const tableZoom = useTableZoom(props.zoomId);
+    const { zoom } = tableZoom;
     return(
+        <>
+        {props.zoomId && (
+            <div className="table-zoom-toolbar"><TableZoomControls {...tableZoom} /></div>
+        )}
         <TableContainer sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
-            <Table>
+            <Table style={zoom === 100 ? undefined : { zoom: zoom / 100 }}>
                 <TableHead>
                     <TableRow sx={{width: "30px", backgroundColor: "var(--theme-table-header, #00449C)"}}>
                         {props.header.map((data, index) => (
@@ -843,10 +870,12 @@ export function TableInfoAntri(props) {
                 </TableBody>
             </Table>
         </TableContainer>
+        </>
     )
 }
 
 TableInfoAntri.propTypes = {
+    zoomId: PropTypes.string,
     header: PropTypes.array.isRequired,
     body: PropTypes.array.isRequired,
 };
@@ -858,7 +887,7 @@ export function TableDokumenGaji(props) {
     const showActions = Boolean(props.onEdit || props.onDelete);
 
     return(
-        <TableContainer sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
+        <ZoomTableContainer zoomId={props.zoomId} sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
             <Table>
                 <TableHead>
                     <TableRow sx={{width: "30px", backgroundColor: "var(--theme-table-header, #00449C)"}}>
@@ -911,13 +940,21 @@ export function TableDokumenGaji(props) {
                     )}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     )
 }
 
+TableDokumenGaji.propTypes = {
+    zoomId: PropTypes.string.isRequired,
+    header: PropTypes.array.isRequired,
+    content: PropTypes.array.isRequired,
+    onEdit: PropTypes.func,
+    onDelete: PropTypes.func,
+};
+
 export function TableInfoPJK(props) {
     return(
-        <TableContainer sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
+        <ZoomTableContainer zoomId={props.zoomId} sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
             <Table>
                 <TableHead>
                     <TableRow sx={{width: "30px", backgroundColor: "var(--theme-table-header, #00449C)"}}>
@@ -941,14 +978,20 @@ export function TableInfoPJK(props) {
                 ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     )
 
 }
 
+TableInfoPJK.propTypes = {
+    zoomId: PropTypes.string.isRequired,
+    header: PropTypes.array.isRequired,
+    body: PropTypes.array.isRequired,
+};
+
 export function TableNotif(props) {
     return(
-        <TableContainer sx={{border: '1px solid var(--theme-border, #e0e0e0)', boxShadow: 'none'}}>
+        <ZoomTableContainer zoomId="notifikasi:daftar" sx={{border: '1px solid var(--theme-border, #e0e0e0)', boxShadow: 'none'}}>
             <Table sx={{'& th, & td': { borderBottom: 'none' }}}>
 
                 <TableBody>
@@ -992,7 +1035,7 @@ export function TableNotif(props) {
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     )
 }
 // Shared styles for budget and financial tables.
@@ -1097,7 +1140,8 @@ export function TablePembayaranBp(props) {
 
     return (
         <>
-        <TableContainer ref={tableRef} onMouseMove={trackMouse} className="table-scroll-x"
+        <div ref={tableRef}>
+        <ZoomTableContainer zoomId={props.zoomId} onMouseMove={trackMouse} className="table-scroll-x"
                         sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
             <Table>
                 <TableHead>
@@ -1159,7 +1203,8 @@ export function TablePembayaranBp(props) {
                     )}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
+        </div>
         {checkedRows.size > 0 &&
             <div ref={totalRef} role="status" style={{
                 position: 'fixed', left: mousePosition.current.x, top: mousePosition.current.y,
@@ -1174,6 +1219,7 @@ export function TablePembayaranBp(props) {
 }
 
 TablePembayaranBp.propTypes = {
+    zoomId: PropTypes.string.isRequired,
     header: PropTypes.array.isRequired,
     content: PropTypes.arrayOf(PropTypes.shape({
         rowNumber: PropTypes.number.isRequired,
@@ -1229,7 +1275,7 @@ export function TableRekKoran(props) {
     }
 
     return (
-        <TableContainer className="table-scroll-x dp-table-card"
+        <ZoomTableContainer zoomId="spm-bendahara:rekening-koran" className="table-scroll-x dp-table-card"
                         sx={{ maxWidth: "94%", margin: "20px auto" }}>
             <input type="file" accept="application/pdf" ref={fileInput} onChange={handlePicked} hidden/>
             <Table>
@@ -1257,7 +1303,7 @@ export function TableRekKoran(props) {
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     )
 }
 
@@ -1410,7 +1456,9 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
                                        onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, sort, onSort,
                                        emptyMessage = "Belum ada pengajuan." }) {
-    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths();
+    const tableZoom = useTableZoom("daftar-pengajuan:daftar");
+    const scale = tableZoom.zoom / 100;
+    const {headerRef, lockWidths, layout, columns} = useSortColumnWidths(scale);
     const sortableColumns = [
         {label: "No.", field: "id"},
         ...(summaryColumns ?? [
@@ -1425,7 +1473,7 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
     const span = sortableColumns.length + 2; // Rincian and Aksi
     return (
         <div className="dp-table-card">
-            <div className="dp-toolbar">
+            <div className="dp-toolbar dp-toolbar-with-zoom">
                 <span className="dp-toolbar-info">
                     {loading ? "Memuat data…" : totalPages > 0 ? `Halaman ${page} dari ${totalPages}` : "Tidak ada pengajuan"}
                 </span>
@@ -1435,9 +1483,10 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                         {rowsPerPageOptions.map(option => <option key={option} value={option}>{option}</option>)}
                     </select>
                 </label>
+                <TableZoomControls {...tableZoom} />
             </div>
             <div className="dp-scroll">
-                <table className={layout.className ? `dp-table ${layout.className}` : "dp-table"} style={layout.style}>
+                <table className={layout.className ? `dp-table ${layout.className}` : "dp-table"} style={{ ...layout.style, zoom: scale }}>
                     {columns}
                     <thead>
                         <tr ref={headerRef}>
@@ -1644,9 +1693,10 @@ LayananGajiRow.propTypes = {
 export function TableLayananGaji({ rows, loading, page, totalPages, rowsPerPage, rowsPerPageOptions,
                                    onPageChange, onRowsPerPageChange, onUnggah, onKirimUlang,
                                    onUbahEmail, onHapus, barisSibuk }) {
+    const tableZoom = useTableZoom("layanan-gaji:permintaan");
     return (
         <div className="dp-table-card">
-            <div className="dp-toolbar">
+            <div className="dp-toolbar dp-toolbar-with-zoom">
                 <span className="dp-toolbar-info">
                     {loading ? "Memuat data…" : totalPages > 0 ? `Halaman ${page} dari ${totalPages}` : "Tidak ada permintaan"}
                 </span>
@@ -1656,9 +1706,10 @@ export function TableLayananGaji({ rows, loading, page, totalPages, rowsPerPage,
                         {rowsPerPageOptions.map(option => <option key={option} value={option}>{option}</option>)}
                     </select>
                 </label>
+                <TableZoomControls {...tableZoom} />
             </div>
             <div className="dp-scroll">
-                <table className="dp-table">
+                <table className="dp-table" style={{ zoom: tableZoom.zoom / 100 }}>
                     <thead>
                         <tr>
                             <th className="dp-cell-toggle"><span className="dp-sr-only">Rincian</span></th>
@@ -1762,7 +1813,7 @@ const nilaiRealisasi = row => <>{uangAnggaran(row.realisasi)}{row.realisasiKumul
     <small className="anggaran-period-cumulative">Kumulatif: {uangAnggaran(row.realisasiKumulatif)}</small>}</>;
 const selLuarPagu = (nilai, luarPagu) => luarPagu ? "-" : uangAnggaran(nilai);
 
-export function TableAnggaranPohon({anggaran, kosong = "Belum ada anggaran untuk tahun ini.", pencarian = "", onSpmDetails}) {
+export function TableAnggaranPohon({zoomId, anggaran, kosong = "Belum ada anggaran untuk tahun ini.", pencarian = "", onSpmDetails}) {
     // Keyed by unit name and by "unit|kode" so expanding one MAK never opens its namesake
     // under another unit kerja
     const [terbuka, setTerbuka] = useState({});
@@ -1777,7 +1828,7 @@ export function TableAnggaranPohon({anggaran, kosong = "Belum ada anggaran untuk
     }
 
     return (
-        <TableContainer sx={realisasiContainer}>
+        <ZoomTableContainer zoomId={zoomId} sx={realisasiContainer}>
             <Table size="small">
                 <RealisasiHead heads={ANGGARAN_HEAD}/>
                 <TableBody>
@@ -1916,11 +1967,12 @@ export function TableAnggaranPohon({anggaran, kosong = "Belum ada anggaran untuk
                     })}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableAnggaranPohon.propTypes = {
+    zoomId: PropTypes.string.isRequired,
     anggaran: PropTypes.array,
     kosong: PropTypes.string,
     pencarian: PropTypes.string,
@@ -1934,7 +1986,7 @@ export function TableRealisasiTakDikenal({baris}) {
         return <p style={{margin: "20px 30px", opacity: 0.7}}>Semua belanja cocok dengan anggaran yang berlaku.</p>;
     }
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId="anggaran:realisasi-tak-dikenal" sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={["Unit Kerja", "Kode MAK", "Akun", "Sebab", "Terpakai", "Baris"]}/>
                 <TableBody>
@@ -1950,7 +2002,7 @@ export function TableRealisasiTakDikenal({baris}) {
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
@@ -1964,7 +2016,7 @@ TableRealisasiTakDikenal.propTypes = {
 export function TableKlaimUnitLain({baris}) {
     if (!baris || baris.length === 0) return null;
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId="anggaran:klaim-unit-lain" sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={["Unit Kerja Pengaju", "Kode MAK", "Akun", "Terdaftar di", "Nama", "Nomor SPP", "Terpakai"]}/>
                 <TableBody>
@@ -1984,7 +2036,7 @@ export function TableKlaimUnitLain({baris}) {
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
@@ -1996,10 +2048,10 @@ TableKlaimUnitLain.propTypes = {
 // Kelola-Kkp.jsx - the two SBM reference tables. Filtered by the screen rather than paged:
 // the list is a few hundred rows an admin scans for one rute or provinsi, and a page break
 // hides exactly the row being looked for.
-export function TableSbmTiket({baris, kosong = "Belum ada data SBM Tiket Pesawat."}) {
+export function TableSbmTiket({baris, zoomId = "kelola-kkp:sbm-tiket", kosong = "Belum ada data SBM Tiket Pesawat."}) {
     if (!baris || baris.length === 0) return <p style={{margin: "20px 30px", opacity: 0.7}}>{kosong}</p>;
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={sbmTiketHeadData}/>
                 <TableBody>
@@ -2013,19 +2065,20 @@ export function TableSbmTiket({baris, kosong = "Belum ada data SBM Tiket Pesawat
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableSbmTiket.propTypes = {
+    zoomId: PropTypes.string,
     baris: PropTypes.array,
     kosong: PropTypes.string,
 };
 
-export function TableSbmHotel({baris, kosong = "Belum ada data SBM Tarif Hotel."}) {
+export function TableSbmHotel({baris, zoomId = "kelola-kkp:sbm-hotel", kosong = "Belum ada data SBM Tarif Hotel."}) {
     if (!baris || baris.length === 0) return <p style={{margin: "20px 30px", opacity: 0.7}}>{kosong}</p>;
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={sbmHotelHeadData}/>
                 <TableBody>
@@ -2039,19 +2092,20 @@ export function TableSbmHotel({baris, kosong = "Belum ada data SBM Tarif Hotel."
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableSbmHotel.propTypes = {
+    zoomId: PropTypes.string,
     baris: PropTypes.array,
     kosong: PropTypes.string,
 };
 
-export function TableSbmUangHarian({baris, kosong = "Belum ada data SBM Uang Harian."}) {
+export function TableSbmUangHarian({baris, zoomId = "kelola-kkp:sbm-uang-harian", kosong = "Belum ada data SBM Uang Harian."}) {
     if (!baris || baris.length === 0) return <p style={{margin: "20px 30px", opacity: 0.7}}>{kosong}</p>;
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={sbmUangHarianHeadData}/>
                 <TableBody>
@@ -2065,20 +2119,21 @@ export function TableSbmUangHarian({baris, kosong = "Belum ada data SBM Uang Har
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableSbmUangHarian.propTypes = {
+    zoomId: PropTypes.string,
     baris: PropTypes.array,
     kosong: PropTypes.string,
 };
 
 // Besaran is a single figure rather than a keyed tarif, so this one reads row.besaran
-export function TableSbmTransportasi({baris, kosong = "Belum ada data SBM Transportasi."}) {
+export function TableSbmTransportasi({baris, zoomId = "kelola-kkp:sbm-transportasi", kosong = "Belum ada data SBM Transportasi."}) {
     if (!baris || baris.length === 0) return <p style={{margin: "20px 30px", opacity: 0.7}}>{kosong}</p>;
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "420px"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxHeight: "420px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={sbmTransportasiHeadData}/>
                 <TableBody>
@@ -2090,11 +2145,12 @@ export function TableSbmTransportasi({baris, kosong = "Belum ada data SBM Transp
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableSbmTransportasi.propTypes = {
+    zoomId: PropTypes.string,
     baris: PropTypes.array,
     kosong: PropTypes.string,
 };
@@ -2123,7 +2179,7 @@ function StatusKkp({lunas, label}) {
 
 StatusKkp.propTypes = {lunas: PropTypes.bool, label: PropTypes.string};
 
-export function TableTransaksiKkp({grup, kosong, warna, onSpm, onUbah, onHapus}) {
+export function TableTransaksiKkp({zoomId, grup, kosong, warna, onSpm, onUbah, onHapus}) {
     const [terbuka, setTerbuka] = useState({});
     const toggle = (kode) => setTerbuka(prev => ({...prev, [kode]: !prev[kode]}));
 
@@ -2132,7 +2188,7 @@ export function TableTransaksiKkp({grup, kosong, warna, onSpm, onUbah, onHapus})
     }
 
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "640px"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxHeight: "640px"}}>
             <Table size="small" stickyHeader>
                 <TableHead>
                     <TableRow>
@@ -2243,11 +2299,12 @@ export function TableTransaksiKkp({grup, kosong, warna, onSpm, onUbah, onHapus})
                     })}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableTransaksiKkp.propTypes = {
+    zoomId: PropTypes.string.isRequired,
     grup: PropTypes.array,
     kosong: PropTypes.string,
     warna: PropTypes.func.isRequired,
@@ -2268,9 +2325,9 @@ const KALKULATOR_SEL = {
 
 // The kalkulator line items. Not a reference list but an editable form laid out as a table,
 // so the controls live here with the columns they belong to rather than in the screen.
-export function TableKalkulatorRincian({baris, kolom, onUbah, onHapus}) {
+export function TableKalkulatorRincian({zoomId, baris, kolom, onUbah, onHapus}) {
     return (
-        <TableContainer sx={{...realisasiContainer, maxWidth: "100%"}}>
+        <ZoomTableContainer zoomId={zoomId} sx={{...realisasiContainer, maxWidth: "100%"}}>
             <Table size="small" sx={KALKULATOR_SEL}>
                 <RealisasiHead heads={[...kolom.map(item => item.label), "Subtotal", ""]}/>
                 <TableBody>
@@ -2315,11 +2372,12 @@ export function TableKalkulatorRincian({baris, kolom, onUbah, onHapus}) {
                     ))}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 
 TableKalkulatorRincian.propTypes = {
+    zoomId: PropTypes.string.isRequired,
     baris: PropTypes.array.isRequired,
     kolom: PropTypes.array.isRequired,
     onUbah: PropTypes.func.isRequired,
@@ -2340,7 +2398,7 @@ export function TableSelisihAnggaran({perubahan}) {
         return <p style={{margin: "20px 30px", opacity: 0.7}}>Tidak ada perubahan - berkas ini sama dengan anggaran yang berlaku.</p>;
     }
     return (
-        <TableContainer sx={{...realisasiContainer, maxHeight: "520px"}}>
+        <ZoomTableContainer zoomId="anggaran:pratinjau-selisih" sx={{...realisasiContainer, maxHeight: "520px"}}>
             <Table size="small" stickyHeader>
                 <RealisasiHead heads={["Aksi", "Tingkat", "Unit Kerja", "Kode MAK", "Akun", "Uraian", "Pagu Lama", "Pagu Baru", "Selisih"]}/>
                 <TableBody>
@@ -2369,7 +2427,7 @@ export function TableSelisihAnggaran({perubahan}) {
                     })}
                 </TableBody>
             </Table>
-        </TableContainer>
+        </ZoomTableContainer>
     );
 }
 

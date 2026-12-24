@@ -2,6 +2,7 @@ import { useState, useMemo, useCallback } from "react";
 import apiClient from "../../lib/apiClient";
 import { bulanGupBerjalan } from "../../lib/gupDate.js";
 import LoadingAnimate from "../../ui/loading.jsx";
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 import { formatRupiah, formatTanggalPanjang, sisaGupBands, hariKerja, sisaGupHeadData, monthNames } from "./head-data.js";
 
 const bandOf = (sisa) => sisaGupBands.find(band => sisa >= band.min);
@@ -162,7 +163,8 @@ function CekSisaGup() {
                         </div>
                         {rincian.length === 0
                             ? <p className="gup-note">Belum ada pengajuan GUP untuk tanggal ini.</p>
-                            : <table className="gup-table">
+                            : <ZoomTableContainer component="div" zoomId="cek-sisa-gup:rincian-harian">
+                            <table className="gup-table">
                                 <thead>
                                     <tr>{sisaGupHeadData.map(head => <th key={head}>{head}</th>)}</tr>
                                 </thead>
@@ -177,7 +179,8 @@ function CekSisaGup() {
                                         </tr>
                                     ))}
                                 </tbody>
-                            </table>}
+                            </table>
+                            </ZoomTableContainer>}
                     </div>}
                 </>}
             </div>}

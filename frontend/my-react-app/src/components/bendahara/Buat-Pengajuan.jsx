@@ -11,9 +11,9 @@ import { SubmitButton, UploadButton } from "../../ui/buttons.jsx";
 
 // Import Table Material UI
 import Table from '@mui/material/Table';
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import { TableFooter, TablePagination } from "@mui/material";
@@ -1075,7 +1075,7 @@ function BuatPengajuan(props) {
     const TableComponent = useMemo(() => {
         return (
             <React.Fragment>
-                <TableContainer className="table-container" sx={{maxHeight: 950, border:"2px solid var(--theme-border, rgb(236, 236, 236))"}}>
+                <ZoomTableContainer zoomId={`pengajuan:tabel-${props.type}`} className="table-container" sx={{maxHeight: 950, border:"2px solid var(--theme-border, rgb(236, 236, 236))"}}>
                     <Table stickyHeader aria-label="sticky table">
                         <TableHead className="table-head">
                             <TableRow className="table-row">
@@ -1138,7 +1138,7 @@ function BuatPengajuan(props) {
                             </TableRow>
                         </TableFooter>
                     </Table>
-                </TableContainer>
+                </ZoomTableContainer>
 
                 {/* Add pagination controls */}
                 {bisaAturBaris && <TablePagination

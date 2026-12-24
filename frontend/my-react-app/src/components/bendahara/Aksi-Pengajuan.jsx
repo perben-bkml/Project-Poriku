@@ -391,7 +391,7 @@ function AksiPengajuan(props) {
         <div className="aksi-pengajuan-container">
             <div className="bg-card aksi-content">
                 <h2 className="aksi-content-title">Informasi Antrian</h2>
-                <TableInfoAntri header={infoHeadData} body={infoTableData}/>
+                <TableInfoAntri header={infoHeadData} body={infoTableData} zoomId="aksi-pengajuan:informasi-antrian"/>
                 <form>
                 <fieldset className="aksi-pengajuan-fields" disabled={isCheckingBp || isLoading || isPopup || isReadingPdf}>
                 <div className="aksi-content-label">
@@ -502,7 +502,7 @@ function AksiPengajuan(props) {
                     <CekBuktiPotongPajak rows={tableData} disabled={isTableLoading || !tableData.length} />
                 </div>
                 {isTableLoading ? <LoadingAnimate /> : 
-                <TableKelola type="aksi" header={columns} content={tableData} fullContent={tableData}
+                <TableKelola type="aksi" header={columns} content={tableData} fullContent={tableData} zoomId="aksi-pengajuan:tabel-ajuan"
                              tandaMak={tandaMak} />
                 }
             </div>

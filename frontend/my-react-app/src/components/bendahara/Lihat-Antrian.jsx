@@ -4,12 +4,12 @@ import apiClient from "../../lib/apiClient";
 // Import components
 import { columns2, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions } from './head-data.js'
 import LoadingAnimate from "../../ui/loading.jsx";
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 
 // Import Material UI Table & Pagination
 import Table from '@mui/material/Table';
 import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
-import TableContainer from '@mui/material/TableContainer';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
 import Pagination from '@mui/material/Pagination';
@@ -71,7 +71,7 @@ function LihatAntrian() {
                 </div>
             {isLoading ? <LoadingAnimate /> :
             <div className="dp-scroll">
-                <TableContainer sx={{ backgroundColor: "var(--theme-surface, #fdfdfd)" }}>
+                <ZoomTableContainer zoomId="lihat-antrian:daftar" sx={{ backgroundColor: "var(--theme-surface, #fdfdfd)" }}>
                     <Table>
                         <TableHead>
                             <TableRow>
@@ -99,7 +99,7 @@ function LihatAntrian() {
                             ))}
                         </TableBody>
                     </Table>
-                </TableContainer>
+                </ZoomTableContainer>
             </div>
             }
             {totalPages > 1 &&

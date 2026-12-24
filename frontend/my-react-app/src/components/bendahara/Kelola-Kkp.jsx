@@ -594,13 +594,13 @@ export default function KelolaKkp() {
                             </div>
                         </div>
                         <h3 className="kkp-sub">Tiket Pesawat</h3>
-                        <TableSbmTiket baris={pratinjau.tiket} kosong="Sheet Tiket Pesawat tidak berisi baris."/>
+                        <TableSbmTiket zoomId="kelola-kkp:pratinjau-tiket" baris={pratinjau.tiket} kosong="Sheet Tiket Pesawat tidak berisi baris."/>
                         <h3 className="kkp-sub">Tarif Hotel</h3>
-                        <TableSbmHotel baris={pratinjau.hotel} kosong="Sheet Tarif Hotel tidak berisi baris."/>
+                        <TableSbmHotel zoomId="kelola-kkp:pratinjau-hotel" baris={pratinjau.hotel} kosong="Sheet Tarif Hotel tidak berisi baris."/>
                         <h3 className="kkp-sub">Uang Harian</h3>
-                        <TableSbmUangHarian baris={pratinjau.uangHarian} kosong="Sheet Uang Harian tidak berisi baris."/>
+                        <TableSbmUangHarian zoomId="kelola-kkp:pratinjau-uang-harian" baris={pratinjau.uangHarian} kosong="Sheet Uang Harian tidak berisi baris."/>
                         <h3 className="kkp-sub">Transportasi</h3>
-                        <TableSbmTransportasi baris={pratinjau.transportasi} kosong="Sheet Transportasi tidak berisi baris."/>
+                        <TableSbmTransportasi zoomId="kelola-kkp:pratinjau-transportasi" baris={pratinjau.transportasi} kosong="Sheet Transportasi tidak berisi baris."/>
                     </div>}
 
                 <div className="bg-card wide-card-content">
@@ -624,7 +624,7 @@ export default function KelolaKkp() {
                             {opsiKotaAsal.length === 0
                                 ? <p className="anggaran-note">Belum ada data SBM Tiket Pesawat untuk dihitung.</p>
                                 : <>
-                                    <TableKalkulatorRincian baris={hitungTiket} kolom={kolomTiket}
+                                    <TableKalkulatorRincian zoomId="kelola-kkp:kalkulator-tiket" baris={hitungTiket} kolom={kolomTiket}
                                                             onUbah={ubahTiket} onHapus={hapusBaris(setBarisTiket)}/>
                                     <p className="kkp-total">Total Tiket Pesawat <strong>{formatRupiah(totalTiket)}</strong></p>
                                   </>}
@@ -640,7 +640,7 @@ export default function KelolaKkp() {
                             {opsiProvinsi.length === 0
                                 ? <p className="anggaran-note">Belum ada data SBM Tarif Hotel untuk dihitung.</p>
                                 : <>
-                                    <TableKalkulatorRincian baris={hitungHotel} kolom={kolomHotel}
+                                    <TableKalkulatorRincian zoomId="kelola-kkp:kalkulator-hotel" baris={hitungHotel} kolom={kolomHotel}
                                                             onUbah={ubahHotel} onHapus={hapusBaris(setBarisHotel)}/>
                                     <p className="kkp-total">Total Tarif Hotel <strong>{formatRupiah(totalHotel)}</strong></p>
                                   </>}
@@ -658,7 +658,7 @@ export default function KelolaKkp() {
                             {opsiProvinsiHarian.length === 0
                                 ? <p className="anggaran-note">Belum ada data SBM Uang Harian untuk dihitung.</p>
                                 : <>
-                                    <TableKalkulatorRincian baris={hitungHarian} kolom={kolomHarian}
+                                    <TableKalkulatorRincian zoomId="kelola-kkp:kalkulator-uang-harian" baris={hitungHarian} kolom={kolomHarian}
                                                             onUbah={ubahHarian} onHapus={hapusBaris(setBarisHarian)}/>
                                     <p className="kkp-total">Total Uang Harian <strong>{formatRupiah(totalHarian)}</strong></p>
                                   </>}
@@ -674,7 +674,7 @@ export default function KelolaKkp() {
                             {opsiProvinsiTransport.length === 0
                                 ? <p className="anggaran-note">Belum ada data SBM Transportasi untuk dihitung.</p>
                                 : <>
-                                    <TableKalkulatorRincian baris={hitungTransport} kolom={kolomTransport}
+                                    <TableKalkulatorRincian zoomId="kelola-kkp:kalkulator-transportasi" baris={hitungTransport} kolom={kolomTransport}
                                                             onUbah={ubahTransport} onHapus={hapusBaris(setBarisTransport)}/>
                                     <p className="kkp-total">Total Transportasi <strong>{formatRupiah(totalTransport)}</strong></p>
                                   </>}
@@ -766,7 +766,7 @@ export default function KelolaKkp() {
                         trip worth showing rather than a table that silently goes stale */}
                     {isTransaksi
                         ? <LoadingAnimate/>
-                        : <TableTransaksiKkp grup={transaksiAktif.grup} warna={warnaUnit} onSpm={beriNomorSpm}
+                        : <TableTransaksiKkp zoomId={`kelola-kkp:transaksi-${transaksiAktif.kunci}`} grup={transaksiAktif.grup} warna={warnaUnit} onSpm={beriNomorSpm}
                                              onUbah={setUbahBaris} onHapus={hapusTransaksi}
                                              kosong={kodeDicari ? `Tidak ada Kode yang cocok di ${transaksiAktif.label}.`
                                                  : `Belum ada transaksi berstatus ${transaksiAktif.label}.`}/>}

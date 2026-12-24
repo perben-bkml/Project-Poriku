@@ -220,7 +220,7 @@ export default function MonitoringDrpp(props) {
                 </div>
                 {isLoading ? <LoadingAnimate /> :
                 <div className="lihat-antri-table" >
-                    <TableKelola type="monitor" header={placeholderTable} content={tableContent}
+                    <TableKelola type="monitor" zoomId="monitoring-drpp:daftar" header={placeholderTable} content={tableContent}
                         fullContent={halamanPenuh} changeComponent={openAksiDrpp}
                         page={currentPage} totalPages={totalPages} rowsPerPage={rowsPerPage}
                         onPageChange={value => handlePaginationChange(null, value)}

@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react';
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 import PropTypes from 'prop-types';
 import Drawer from '@mui/material/Drawer';
 import Pagination from '@mui/material/Pagination';
@@ -111,7 +112,9 @@ export default function AnggaranSpmDrawer({scope, tahun, snapshot, onClose, onRe
                         .map(([name, count]) => `${count} ${WARNING_LABELS[name] || name}`).join('; ')}. Baris tanpa alokasi valid tidak masuk perhitungan.</p>}
                     <p className="anggaran-spm-note">{result.total} pengajuan · Total sesuai filter: {formatRupiah(result.totalNominal)}.
                         {' '}Ringkasan lingkup di atas tetap mencakup semua kategori dan saldo awal.</p>
-                    {result.rows.length ? <div className="dp-scroll"><table className="dp-table anggaran-spm-table">
+                    {result.rows.length ? <ZoomTableContainer component="div" className="dp-scroll"
+                        zoomId={period ? "anggaran:periode-rincian-spm" : "anggaran:rincian-spm"}>
+                        <table className="dp-table anggaran-spm-table">
                         <thead><tr>{['SPM / SPP', 'Jenis', 'Unit Kerja Pengaju', 'Nominal pada Lingkup Ini', 'Kategori', 'Status Pengajuan']
                             .map(label => <th key={label}>{label}</th>)}</tr></thead>
                         <tbody>{result.rows.map(row => {
@@ -127,7 +130,8 @@ export default function AnggaranSpmDrawer({scope, tahun, snapshot, onClose, onRe
                                 <td>{row.status_pengajuan || '—'}</td>
                             </tr>;
                         })}</tbody>
-                    </table></div> : <p className="kelola-empty">Tidak ada pengajuan yang cocok. Saldo awal tidak memiliki rincian SPM.</p>}
+                        </table>
+                    </ZoomTableContainer> : <p className="kelola-empty">Tidak ada pengajuan yang cocok. Saldo awal tidak memiliki rincian SPM.</p>}
                     {result.pages > 1 && <Pagination className="dp-pagination" count={result.pages} page={result.page}
                         onChange={(_, value) => setPage(value)}/>}
                     {result.disegarkanPada && <p className="anggaran-spm-note">Data diperbarui: {new Date(result.disegarkanPada).toLocaleString('id-ID', {timeZone: 'Asia/Jakarta'})}.</p>}

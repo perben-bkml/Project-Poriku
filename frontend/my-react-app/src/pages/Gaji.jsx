@@ -6,7 +6,6 @@ import EditNoteIcon from '@mui/icons-material/EditNote';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
-import TableContainer from "@mui/material/TableContainer";
 import Table from "@mui/material/Table";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
@@ -15,6 +14,7 @@ import TableBody from "@mui/material/TableBody";
 import Pagination from "@mui/material/Pagination";
 //Import Components
 import LoadingAnimate from "../ui/loading.jsx";
+import ZoomTableContainer from "../ui/ZoomTableContainer.jsx";
 
 
 // The Google Form staff used before the in-app form existed, restored when the switch is off
@@ -115,7 +115,7 @@ export default function Gaji() {
             <div className='gaji-table slide-down'>
                 {isLoading ? <LoadingAnimate /> :
                     <div className="lihat-antri-table">
-                        <TableContainer sx={{ margin: "auto", marginTop:"10px", marginBottom:"10px", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
+                        <ZoomTableContainer zoomId="layanan-gaji-publik:antrian" sx={{ margin: "auto", marginTop:"10px", marginBottom:"10px", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
                             <Table>
                                 <TableHead>
                                     <TableRow sx={{ backgroundColor: "#00449C" }}>
@@ -134,7 +134,7 @@ export default function Gaji() {
                                     ))}
                                 </TableBody>
                             </Table>
-                        </TableContainer>
+                        </ZoomTableContainer>
                     </div>
                 }
                 <div className="lihat-antri-pagination">

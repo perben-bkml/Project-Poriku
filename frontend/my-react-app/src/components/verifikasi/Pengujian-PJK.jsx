@@ -180,20 +180,20 @@ function PengujianPJK(props) {
             && (!substansiFilter || normalSatker(row[SUBSTANSI]) === normalSatker(substansiFilter))
             && (!kelengkapanFilter || normalSatker(row[KELENGKAPAN]) === normalSatker(kelengkapanFilter)));
         return [
-            {title: "Informasi Pengajuan", head: pjkHeadData, columns: INFO_COLUMNS, rows: sections[0],
+            {id: "informasi", title: "Informasi Pengajuan", head: pjkHeadData, columns: INFO_COLUMNS, rows: sections[0],
                 empty: "Tidak ada pengajuan yang perlu diuji."},
-            {title: "Sedang Di Verifikasi", head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS, rows: sections[1].filter(row => !ditolak(row)),
+            {id: "sedang-verifikasi", title: "Sedang Di Verifikasi", head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS, rows: sections[1].filter(row => !ditolak(row)),
                 empty: "Tidak ada pengajuan yang sedang diverifikasi."},
-            {title: "Pengajuan Bermasalah", head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS,
+            {id: "bermasalah", title: "Pengajuan Bermasalah", head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS,
                 rows: sections[1].filter(row => ditolak(row) && !diperbaiki(row)), alert: true,
                 empty: "Tidak ada pengajuan bermasalah."},
-            {title: STATUS_DIPERBAIKI, head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS,
+            {id: "diperbaiki", title: STATUS_DIPERBAIKI, head: [...pjkHeadDataMulai, DOK_HEAD], columns: MULAI_DOK_COLUMNS,
                 rows: sections[1].filter(diperbaiki),
                 empty: "Tidak ada pengajuan yang telah diperbaiki."},
-            {title: "Sudah Verifikasi", head: SUDAH_HEAD, columns: SUDAH_COLUMNS, cari: true,
+            {id: "sudah-verifikasi", title: "Sudah Verifikasi", head: SUDAH_HEAD, columns: SUDAH_COLUMNS, cari: true,
                 rows: filterRows(sections[2]),
                 empty: "Tidak ada pengajuan yang sudah diverifikasi.", unduh: true},
-            {title: "Monitor PJK", head: MONITOR_HEAD, columns: MONITOR_COLUMNS, cari: true,
+            {id: "monitor", title: "Monitor PJK", head: MONITOR_HEAD, columns: MONITOR_COLUMNS, cari: true,
                 rows: filterRows(sections[3] || []), lebar: MONITOR_LEBAR,
                 empty: "Tidak ada PJK yang sudah SP2D dengan status OK Catatan.", unduh: true},
         ].map(table => ({
@@ -355,7 +355,7 @@ function PengujianPJK(props) {
                     <p className='kelola-empty'>{active.empty}</p>
                 </div>
             ) : (
-                <WideTableCard key={active.title} title={active.title} feature="PJK" actions={aksi}
+                <WideTableCard key={active.id} title={active.title} zoomId={`pengujian-pjk:${active.id}`} feature="PJK" actions={aksi}
                     toolbar={<>{cariBar}{monitorSummary}</>}
                     aksiLabel="Verif" aksiTarget="aksi-verif-PJK"
                     tableHead={active.head}

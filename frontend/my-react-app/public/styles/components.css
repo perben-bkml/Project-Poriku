@@ -685,6 +685,99 @@ th:not([aria-sort]) .dp-sort-header svg {
     cursor: pointer;
 }
 
+.dp-toolbar-with-zoom {
+    flex-wrap: wrap;
+}
+
+.table-zoom-toolbar {
+    display: flex;
+    justify-content: flex-end;
+    width: 96%;
+    margin: 0 auto 8px;
+}
+
+.table-zoom-viewport {
+    overflow-x: auto;
+}
+
+.table-zoom-viewport > table {
+    zoom: var(--table-zoom-scale, 1);
+}
+
+.table-zoom {
+    display: inline-flex;
+    align-items: stretch;
+    border: 1px solid var(--theme-border, #D8DEE8);
+    border-radius: 8px;
+    background: var(--theme-surface, white);
+}
+
+.table-zoom button {
+    min-width: 34px;
+    min-height: 34px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    color: var(--theme-ink-00449c, #00449C);
+    background: transparent;
+    font-size: 1.05rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.table-zoom button:hover:not(:disabled) {
+    background: var(--theme-surface-raised, #EDF4FC);
+}
+
+.table-zoom button:focus-visible {
+    outline: 2px solid var(--theme-ink-00449c, #00449C);
+    outline-offset: -2px;
+}
+
+.table-zoom button:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.table-zoom .table-zoom-reset {
+    min-width: 58px;
+    border-inline: 1px solid var(--theme-border, #D8DEE8);
+    border-radius: 0;
+    color: var(--theme-text, #35465A);
+    font-size: 0.82rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+}
+
+.table-zoom .table-zoom-lock {
+    display: grid;
+    place-items: center;
+    border-inline-start: 1px solid var(--theme-border, #D8DEE8);
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+}
+
+.table-zoom .table-zoom-lock[aria-pressed="true"] {
+    color: var(--theme-ink-00449c, #00449C);
+    background: var(--theme-surface-raised, #DCEBFF);
+}
+
+.table-zoom-error {
+    align-self: center;
+    max-width: 160px;
+    padding: 4px 8px;
+    font-size: 0.75rem;
+    color: var(--theme-ink-bd1404, #BD1404);
+}
+
+.table-zoom-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
 /* The table is wider than a narrow viewport; scroll it here rather than the page body */
 .dp-scroll {
     overflow-x: auto;

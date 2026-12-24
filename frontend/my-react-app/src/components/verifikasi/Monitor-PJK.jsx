@@ -177,7 +177,7 @@ export default function MonitorPJK() {
             </div>
             <div className={"bg-card pjk-table"}>
                 {isLoading ? <LoadingAnimate /> :
-                    <TableInfoPJK header={tableHead} body={tableData} />
+                    <TableInfoPJK zoomId="monitor-pjk:daftar" header={tableHead} body={tableData} />
                 }
                 <div style={{
                     display: 'grid',

@@ -55,7 +55,7 @@ function AnggaranSearch({anggaran, canSearch, loading, kosong, tahun, snapshot, 
         </form>}
         {!period && <p className="anggaran-note anggaran-catatan-realisasi">{anggaranTanpaRincian}</p>}
         <div aria-busy={updating || loading}>
-            {loading ? <LoadingAnimate/> : <BudgetTable anggaran={visible} pencarian={pencarian}
+            {loading ? <LoadingAnimate/> : <BudgetTable zoomId={period ? "anggaran:periode" : "anggaran:pohon"} anggaran={visible} pencarian={pencarian}
                 onSpmDetails={openSpm}
                 kosong={pencarian ? 'Tidak ada MAK, Uraian, atau Akun yang cocok dengan pencarian.' : kosong}/>}
         </div>

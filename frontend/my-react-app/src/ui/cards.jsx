@@ -56,7 +56,7 @@ export function WideTableCard(props) {
             {props.toolbar}
             {props.emptyContent ?? (
                 <div className="wide-card-content">
-                    <TableKelola key={props.tableKey} type="kelola"
+                    <TableKelola key={props.tableKey} type="kelola" zoomId={props.zoomId}
                         feature={props.feature !== undefined ? props.feature : (title === "Sudah Verifikasi" ? "SudahVerif" : undefined)}
                         aksiLabel={props.aksiLabel} aksiTarget={props.aksiTarget} loading={props.loading}
                         header={props.tableHead} content={props.tableContent} fullContent={props.fullContent}
@@ -79,6 +79,7 @@ WideTableCard.propTypes = {
     aksiLabel: PropTypes.string,
     aksiTarget: PropTypes.string,
     loading: PropTypes.bool,
+    zoomId: PropTypes.string,
     tableHead: PropTypes.array,
     tableContent: PropTypes.array,
     sortTypes: PropTypes.arrayOf(PropTypes.oneOf(["date", "number", "text"])),

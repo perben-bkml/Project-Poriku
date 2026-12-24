@@ -245,7 +245,7 @@ export default function KelolaPJK() {
             </div>
             <div className={"bg-card pjk-table"}>
                 {isLoading ? <LoadingAnimate /> :
-                    <TableInfoPJK header={tableHead} body={tableData} />
+                    <TableInfoPJK zoomId="kelola-pjk:daftar" header={tableHead} body={tableData} />
                 }
                 <div style={{
                     display: 'grid',

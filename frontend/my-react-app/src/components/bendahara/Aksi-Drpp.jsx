@@ -200,7 +200,7 @@ export default function AksiDrpp(props) {
         <div>
             <div className="bg-card aksi-content">
                 <h2 className="aksi-content-title">Informasi DRPP</h2>
-                <TableInfoAntri header={drppHeadData} body={drppData} />
+                <TableInfoAntri zoomId="aksi-drpp:informasi-antrian" header={drppHeadData} body={drppData} />
                 <div className="lampiran-aksi-pengajuan">
                     <p>Bukti Setor Pajak: <span className={"padd-span-bend"}/>
                         {buktiSetor?.url
@@ -254,7 +254,7 @@ export default function AksiDrpp(props) {
                         <button type="button" className="sorot-bersihkan" onClick={() => setSorotAktif(null)}>Bersihkan</button>
                     </div>}
                 {isTableLoading ? <LoadingAnimate /> :
-                <TableKelola type="aksi-drpp" feature={"AksiDrpp"} header={columns} content={tableData} fullContent={tableData} coloredRow={coloredRow} addColorData={addColorData} filterActive={onlyPajak} filterColumns={PAJAK_COLUMNS} sorot={sorot} />}
+                <TableKelola type="aksi-drpp" zoomId="aksi-drpp:tabel-ajuan" feature={"AksiDrpp"} header={columns} content={tableData} fullContent={tableData} coloredRow={coloredRow} addColorData={addColorData} filterActive={onlyPajak} filterColumns={PAJAK_COLUMNS} sorot={sorot} />}
                 <div className='form-submit'>
                     <SubmitButton value='Kembali' name="submit-all" onClick={() => props.changeComponent('monitoring-drpp')} />
                 </div>

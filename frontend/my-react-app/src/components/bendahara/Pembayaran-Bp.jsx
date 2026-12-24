@@ -254,7 +254,7 @@ export default function PembayaranBp(props) {
                     <p className="berkas-kurang-ringkas">Ada Transaksi Yang Belum Upload Berkas</p>}
                 {isLoading ? <LoadingAnimate/> :
                     <div className="lihat-antri-table">
-                        <TablePembayaranBp header={pembayaranBpHeadData} content={tableData}
+                        <TablePembayaranBp zoomId="pembayaran-bp:transaksi" header={pembayaranBpHeadData} content={tableData}
                                            onEdit={row => setPanel({mode: "edit", record: row})}
                                            onDelete={setDeleteTarget}/>
                     </div>

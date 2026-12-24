@@ -1,10 +1,11 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { Box, Pagination, Table, TableBody, TableCell, TableContainer, TableHead, TableRow } from '@mui/material';
+import { Box, Pagination, Table, TableBody, TableCell, TableHead, TableRow } from '@mui/material';
 import PropTypes from 'prop-types';
 import apiClient from "../../lib/apiClient";
 import LoadingAnimate from "../../ui/loading.jsx";
 import { pembayaranBpHeadData, rowsPerPageOptions } from "./head-data.js";
 import { TablePembayaranBp } from "../../ui/tables.jsx";
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 import { SubmitButton } from "../../ui/buttons.jsx";
 import { BackgroundTaskContext } from "../../lib/BackgroundTasks.jsx";
 
@@ -33,7 +34,7 @@ function TransaksiTup({rows}) {
 
     return (
         <>
-            <TablePembayaranBp header={pembayaranBpHeadData} content={pageRows}/>
+            <TablePembayaranBp zoomId="pembayaran-tup:transaksi-aktif" header={pembayaranBpHeadData} content={pageRows}/>
             {rows.length > 0 &&
                 <Box className="lihat-antri-pagination" sx={{
                     display: "grid",
@@ -110,7 +111,7 @@ export default function PembayaranTup(props) {
                 <div className='wide-card-content'>
                     {isLoading ? <LoadingAnimate/> : pengeluaran.length === 0
                         ? <p className='tup-kosong'>Belum ada pengeluaran TUP.</p>
-                        : <TableContainer className="table-scroll-x"
+                        : <ZoomTableContainer zoomId="pembayaran-tup:pengeluaran-satker" className="table-scroll-x"
                                           sx={{maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
                             <Table aria-labelledby="pengeluaran-per-satker">
                                 <TableHead>
@@ -130,7 +131,7 @@ export default function PembayaranTup(props) {
                                     ))}
                                 </TableBody>
                             </Table>
-                        </TableContainer>}
+                        </ZoomTableContainer>}
                 </div>
             </div>
 
@@ -162,7 +163,7 @@ export default function PembayaranTup(props) {
                                 </button>
                                 {openCycle === cycle.nomor &&
                                     <div className='tup-riwayat-isi'>
-                                        <TablePembayaranBp header={pembayaranBpHeadData} content={cycle.rows}/>
+                                        <TablePembayaranBp zoomId="pembayaran-tup:riwayat-transaksi" header={pembayaranBpHeadData} content={cycle.rows}/>
                                     </div>}
                             </div>
                         ))}

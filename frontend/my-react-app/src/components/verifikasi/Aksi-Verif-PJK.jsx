@@ -163,7 +163,7 @@ function AksiVerifPJK(props) {
             {saveError && <PopupAlert severity="error" message={saveError}/>}
             <div className="bg-card aksi-content">
                 <h2 className="aksi-content-title">Verifikasi PJK</h2>
-                <TableInfoAntri header={pjkInfoHeadData} body={infoTableData}/>
+                <TableInfoAntri zoomId="aksi-verif-pjk:informasi-antrian" header={pjkInfoHeadData} body={infoTableData}/>
                 <form>
                 <div className="aksi-content-label">
                     <label htmlFor="aju-verif">Sedang Di Verifikasi?</label>
@@ -237,7 +237,7 @@ function AksiVerifPJK(props) {
                     Klik dua kali untuk hijau muda, tiga kali untuk merah muda. Ulangi untuk menghapus warna, lalu klik Simpan.
                 </p>
                 {isTableLoading ? <LoadingAnimate /> :
-                <TableKelola type="aksi-pjk" header={tableHeader} content={tableData} fullContent={tableData}
+                <TableKelola type="aksi-pjk" zoomId="aksi-verif-pjk:tabel-ajuan" header={tableHeader} content={tableData} fullContent={tableData}
                              tandaMak={tandaMak} coloredRow={coloredRow} addColorData={addColorData} />
                 }
             </div> : null}

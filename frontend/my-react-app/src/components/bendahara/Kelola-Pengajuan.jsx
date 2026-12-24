@@ -27,35 +27,35 @@ const completedRows = data => [...(data[4] || []), ...(data[5] || [])];
 
 const SECTIONS = [
     {card: "Dalam Antrian", tables: [
-        {title: "Pengajuan Belum Verifikasi", head: headData1,
+        {id: "belum-verifikasi", title: "Pengajuan Belum Verifikasi", head: headData1,
             source: data => data[0], columns: [0, 1, 2, 3, 4, 5, 11, 7],
             empty: "Tidak ada pengajuan dalam antrian."},
     ]},
     {card: "Sedang Diverifikasi", tables: [
-        {title: "Sedang Verifikasi Bendahara", head: headData2,
+        {id: "sedang-verifikasi-bendahara", title: "Sedang Verifikasi Bendahara", head: headData2,
             source: data => (data[1] || []).filter(row => !bermasalah(row)), columns: [0, 1, 2, 3, 4, 14, 6, 12, 13, 11, 7],
             empty: "Tidak ada pengajuan yang sedang diverifikasi."},
-        {title: "Pengajuan Bermasalah", head: headData2, badge: "alert",
+        {id: "bermasalah", title: "Pengajuan Bermasalah", head: headData2, badge: "alert",
             source: data => (data[1] || []).filter(row => bermasalah(row) && !diperbaiki(row)),
             columns: [0, 1, 2, 3, 4, 14, 6, 12, 13, 11, 7],
             empty: "Tidak ada pengajuan bermasalah."},
-        {title: STATUS_DIPERBAIKI, head: headData2, badge: "warn",
+        {id: "diperbaiki", title: STATUS_DIPERBAIKI, head: headData2, badge: "warn",
             source: data => (data[1] || []).filter(diperbaiki), columns: [0, 1, 2, 3, 4, 14, 6, 12, 13, 11, 7],
             empty: "Tidak ada pengajuan yang telah diperbaiki."},
-        {title: "Menunggu Diuji Verifikator PJK", head: headDataPjk, badge: "warn",
+        {id: "menunggu-uji-pjk", title: "Menunggu Diuji Verifikator PJK", head: headDataPjk, badge: "warn",
             source: data => data[6], columns: [0, 1, 2, 3, 4, 15, 6, 12, 13, 21, 22, 11],
             empty: "Tidak ada pengajuan yang menunggu verifikator PJK."},
     ]},
     {card: "Sudah Diverifikasi", tables: [
-        {title: "Sudah Verifikasi", head: headData2,
+        {id: "sudah-verifikasi", title: "Sudah Verifikasi", head: headData2,
             source: data => data[2], columns: [0, 1, 2, 3, 4, 15, 6, 12, 13, 11, 7],
             empty: "Tidak ada pengajuan yang sudah diverifikasi."},
-        {title: "Ajuan Hari Ini", head: headData3, excel: true,
+        {id: "ajuan-hari-ini", title: "Ajuan Hari Ini", head: headData3, excel: true,
             source: ajuanHariIni, columns: [0, 2, 3, 4, 6, 11, 7],
             empty: "Tidak ada pengajuan yang diajukan hari ini."},
     ]},
     {card: "Sudah Diajukan", monthFilter: true, tables: [
-        {title: "Pengajuan yang Sudah Diajukan", head: headData4,
+        {id: "sudah-diajukan", title: "Pengajuan yang Sudah Diajukan", head: headData4,
             source: completedRows, columns: [0, 2, 3, 4, 6, 11, 8, 9, 10, 7],
             empty: "Tidak ada pengajuan untuk periode ini."},
     ]},
@@ -234,7 +234,7 @@ function KelolaPengajuan(props) {
                 })}
             </div>
             {active.tables.map(table => (
-                <WideTableCard key={table.title} title={table.title} tableHead={table.head}
+                <WideTableCard key={table.id} title={table.title} tableHead={table.head} zoomId={`kelola-pengajuan:${table.id}`}
                     tableKey={active.monthFilter ? month : undefined}
                     actions={table.excel && (
                         <button className="spm-button kelola-excel-button" type="button" disabled={!checkedIds.length || exporting}

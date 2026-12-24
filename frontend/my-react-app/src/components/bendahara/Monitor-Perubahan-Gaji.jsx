@@ -217,7 +217,7 @@ export default function MonitorPerubahanGaji(props) {
                 </div>
                 {isLoading ? <LoadingAnimate/> :
                     <div className="lihat-antri-table">
-                        <TableDokumenGaji header={kategori === "surat-masuk" ? suratMasukHeadData : dokumenGajiHeadData} content={tableData}
+                        <TableDokumenGaji zoomId={`monitor-data-gaji:${kategori}`} header={kategori === "surat-masuk" ? suratMasukHeadData : dokumenGajiHeadData} content={tableData}
                                           onEdit={canInputData ? handleEditRow : null}
                                           onDelete={canInputData ? setDeleteTarget : null}/>
                     </div>

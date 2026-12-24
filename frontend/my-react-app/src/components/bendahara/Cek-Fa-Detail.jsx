@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import {
     Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack,
-    Table, TableBody, TableCell, TableContainer, TableHead, TableRow,
+    Table, TableBody, TableCell, TableHead, TableRow,
 } from "@mui/material";
 import FactCheckOutlinedIcon from "@mui/icons-material/FactCheckOutlined";
 import UploadFileOutlinedIcon from "@mui/icons-material/UploadFileOutlined";
 import { checkFaDetail } from "../../lib/faDetail.js";
+import ZoomTableContainer from "../../ui/ZoomTableContainer.jsx";
 
 const MAX_MB = 20;
 
@@ -91,7 +92,7 @@ export default function CekFaDetail() {
                                 </Alert>
                             )}
                             {Boolean(check.matches?.length) && (
-                                <TableContainer className="fa-detail-findings" tabIndex={0}
+                                <ZoomTableContainer zoomId="kelola-pengajuan:cek-fa-detail" className="fa-detail-findings" tabIndex={0}
                                     role="region" aria-label="Daftar nilai negatif">
                                     <Table stickyHeader size="small" aria-label="Nilai negatif dalam FA Detail">
                                         <TableHead>
@@ -115,7 +116,7 @@ export default function CekFaDetail() {
                                             ))}
                                         </TableBody>
                                     </Table>
-                                </TableContainer>
+                                </ZoomTableContainer>
                             )}
                         </Stack>
                     )}

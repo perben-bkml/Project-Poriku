@@ -109,6 +109,7 @@ export default function CekBuktiPotongPajak({ rows, disabled }) {
                                 {tableRows.length ? (
                                     <div className={`cek-bupot-${activeGroup}`}>
                                         <TableKelola key={activeGroup} type="aksi-bupot" header={mismatch ? MISMATCH_HEADER : columns}
+                                            zoomId="aksi-pengajuan:cek-bukti-potong"
                                             content={tableRows} fullContent={tableRows} />
                                     </div>
                                 ) : (

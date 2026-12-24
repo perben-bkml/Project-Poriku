@@ -1,4 +1,4 @@
-import React, {useState, useEffect, useRef, useContext, useCallback, useMemo} from "react";
+import {useState, useEffect, useRef, useContext, useCallback, useMemo} from "react";
 import * as math from "mathjs";
 import apiClient from "../../lib/apiClient";
 
@@ -16,7 +16,8 @@ import TableBody from '@mui/material/TableBody';
 import TableCell from '@mui/material/TableCell';
 import TableHead from '@mui/material/TableHead';
 import TableRow from '@mui/material/TableRow';
-import { TableFooter, TablePagination } from "@mui/material";
+import { TableFooter } from "@mui/material";
+import TablePager from "../../ui/TablePager.jsx";
 import LockOpenIcon from '@mui/icons-material/LockOpen';
 import LockIcon from '@mui/icons-material/Lock';
 import DeleteForeverIcon from '@mui/icons-material/DeleteForever';
@@ -1074,8 +1075,19 @@ function BuatPengajuan(props) {
     // Memoize the table component to prevent unnecessary re-renders
     const TableComponent = useMemo(() => {
         return (
-            <React.Fragment>
-                <ZoomTableContainer zoomId={`pengajuan:tabel-${props.type}`} className="table-container" sx={{maxHeight: 950, border:"2px solid var(--theme-border, rgb(236, 236, 236))"}}>
+            <ZoomTableContainer zoomId={`pengajuan:tabel-${componentType}`} className="table-container"
+                sx={{maxHeight: 950, border:"2px solid var(--theme-border, rgb(236, 236, 236))"}}
+                pagination={bisaAturBaris && <TablePager
+                    rowsPerPageOptions={[10, 25, 50, 100]}
+                    count={tableData.length}
+                    rowsPerPage={rowsPerPage}
+                    page={page}
+                    onPageChange={(e, newPage) => setPage(newPage)}
+                    onRowsPerPageChange={(e) => {
+                        setRowsPerPage(parseInt(e.target.value, 10));
+                        setPage(0);
+                    }}
+                />}>
                     <Table stickyHeader aria-label="sticky table">
                         <TableHead className="table-head">
                             <TableRow className="table-row">
@@ -1138,22 +1150,7 @@ function BuatPengajuan(props) {
                             </TableRow>
                         </TableFooter>
                     </Table>
-                </ZoomTableContainer>
-
-                {/* Add pagination controls */}
-                {bisaAturBaris && <TablePagination
-                    rowsPerPageOptions={[10, 25, 50, 100]}
-                    component="div"
-                    count={tableData.length}
-                    rowsPerPage={rowsPerPage}
-                    page={page}
-                    onPageChange={(e, newPage) => setPage(newPage)}
-                    onRowsPerPageChange={(e) => {
-                        setRowsPerPage(parseInt(e.target.value, 10));
-                        setPage(0);
-                    }}
-                />}
-            </React.Fragment>
+            </ZoomTableContainer>
         );
     }, [
         tableData,
@@ -1177,6 +1174,7 @@ function BuatPengajuan(props) {
         setTargetReference,
         numberFormats,
         activeColumns,
+        bisaAturBaris,
         isTabelPenuh
     ]);
 
@@ -1271,7 +1269,7 @@ function BuatPengajuan(props) {
                         <p id="aju-date-error" className="pengajuan-form-error" role="alert">{tanggalGupError}</p>}
                     </fieldset>
                     <br/>
-                    <div className={`pengajuan-form-tabledata${isPjkCorrection ? " pengajuan-has-correction" : ""}`}>
+                    <div className="pengajuan-form-tabledata">
                         <fieldset className="pengajuan-fields pengajuan-form-tableinfo" disabled={isPjkCorrection}>
                             <p>Input Data Pengajuan</p>
                             {bisaAturBaris && <>

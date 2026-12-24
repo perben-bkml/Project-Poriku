@@ -12,7 +12,7 @@ import UnfoldMoreIcon from '@mui/icons-material/UnfoldMore';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
-import { CircularProgress, IconButton, Pagination, TablePagination, Tooltip } from '@mui/material';
+import { CircularProgress, IconButton, Pagination, Tooltip } from '@mui/material';
 import Checkbox from '@mui/material/Checkbox';
 import Collapse from '@mui/material/Collapse';
 import CheckIcon from '@mui/icons-material/Check';
@@ -27,6 +27,7 @@ import Button from '@mui/material/Button';
 // Components
 import LoadingAnimate from './loading';
 import TableZoomControls from './TableZoomControls.jsx';
+import TablePager from './TablePager.jsx';
 import ZoomTableContainer from './ZoomTableContainer.jsx';
 import useTableZoom from '../lib/useTableZoom.js';
 import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal } from '../components/bendahara/head-data.js';
@@ -668,7 +669,20 @@ export function TableKelola(props) {
             </label>
             {props.zoomId && <TableZoomControls {...tableZoom} />}
         </div>}
-        {!berhalaman && props.zoomId && (
+        {!gayaDaftar && (
+            <div className="table-zoom-toolbar table-zoom-toolbar-with-pagination">
+                <TablePager
+                    rowsPerPageOptions={[5, 10, 25]}
+                    count={visibleRows.length}
+                    rowsPerPage={rowsPerPage}
+                    page={halaman}
+                    onPageChange={(event, newPage) => setPage(newPage)}
+                    onRowsPerPageChange={handleChangeRowsPerPage}
+                />
+                {props.zoomId && <TableZoomControls {...tableZoom} />}
+            </div>
+        )}
+        {gayaDaftar && !berhalaman && props.zoomId && (
             <div className="table-zoom-toolbar"><TableZoomControls {...tableZoom} /></div>
         )}
         <TableContainer 
@@ -754,23 +768,6 @@ export function TableKelola(props) {
                 </TableFooter>
                 }
             </Table>
-            {!gayaDaftar &&
-            <TablePagination
-                rowsPerPageOptions={[5, 10, 25]}
-                component="div"
-                count={visibleRows.length}
-                rowsPerPage={rowsPerPage}
-                page={halaman}
-                onPageChange={(event, newPage) => setPage(newPage)}
-                onRowsPerPageChange={handleChangeRowsPerPage}
-                sx={{ 
-                    borderTop: '1px solid rgba(224, 224, 224, 1)',
-                    '.MuiTablePagination-selectLabel, .MuiTablePagination-displayedRows': {
-                        margin: 0
-                    }
-                }}
-            />
-            }
         </TableContainer>
         {berhalaman && jumlahHalaman > 1 &&
             <Pagination className="dp-pagination" size="medium" count={jumlahHalaman} page={halaman + 1}

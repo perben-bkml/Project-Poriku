@@ -36,6 +36,8 @@ function AksiPengajuan(props) {
     const [tanggalSp2d, setTanggalSp2d] = useState(() => props.fulldata?.[17] || "")
     // Only once the existing DRPP rows are known may a save mean "delete what is there"
     const [docsLoaded, setDocsLoaded] = useState(false)
+    const [saktiNumbers, setSaktiNumbers] = useState(null)
+    const saktiManaged = Boolean(saktiNumbers)
     const [warning, setWarning] = useState("")
     const [bpPreview, setBpPreview] = useState(null)
     const [isCheckingBp, setIsCheckingBp] = useState(false)
@@ -90,6 +92,8 @@ function AksiPengajuan(props) {
                     setDrppProcess(true);
                 }
                 if (response.data.warning) setWarning(response.data.warning);
+                setSaktiNumbers(response.data.saktiNumbers || null);
+                if (response.data.saktiNumbers) setTanggalSp2d(response.data.tanggalSp2d || "");
                 setDocsLoaded(true);
             }
         } catch (error) {
@@ -360,6 +364,7 @@ function AksiPengajuan(props) {
             // explicit alternate action should enable skipping Pembayaran BP.
             skipPembayaranBp:skipBp === true,
             ...(docsLoaded ? {
+                saktiNumbers,
                 documentData: documentData.map(row => ({
                     drpp: String(row?.drpp ?? ''),
                     nominal: String(row?.nominal ?? ''),
@@ -461,13 +466,13 @@ function AksiPengajuan(props) {
                         <div className="docs-sp2d-head">
                             <span className="docs-sp2d-icon">{tanggalSp2d ? "\u2713" : "!"}</span>
                             <label htmlFor="tanggalSp2d">Tanggal SP2D</label>
-                            <span className="docs-sp2d-badge">{tanggalSp2d ? "Sudah Diisi" : "Wajib Diisi"}</span>
+                            <span className="docs-sp2d-badge">{tanggalSp2d ? "Sudah Diisi" : saktiManaged ? "Menunggu Pembayaran BP" : "Wajib Diisi"}</span>
                         </div>
                         <div className="docs-sp2d-body">
                             <input id="tanggalSp2d" className="type-btn" type="date" name="tanggalSp2d"
-                                   value={tanggalSp2d} onChange={e => setTanggalSp2d(e.target.value)}/>
-                            <p className="docs-sp2d-hint">{tanggalSp2d
-                                ? "Transaksi akan dicatat di Pembayaran BP."
+                                   value={tanggalSp2d} readOnly={saktiManaged} onChange={e => setTanggalSp2d(e.target.value)}/>
+                            <p className="docs-sp2d-hint">{saktiManaged ? "Tanggal SP2D disinkronkan dari Pembayaran BP."
+                                : tanggalSp2d ? "Transaksi akan dicatat di Pembayaran BP."
                                 : "Tanpa Tanggal SP2D, transaksi tidak akan dicatat di Pembayaran BP."}</p>
                         </div>
                     </div>

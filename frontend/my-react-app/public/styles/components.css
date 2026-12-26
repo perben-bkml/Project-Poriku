@@ -2067,12 +2067,14 @@ input[type="number"]::-webkit-inner-spin-button {
 }
 
 /* Kelola-Pengajuan Table Style */
-.spm-button.kelola-excel-button {
+.spm-button.kelola-excel-button,
+.spm-button.kelola-impor-sakti-button {
     flex-shrink: 0;
     width: auto;
     min-height: 32px;
     padding: 0 14px;
     margin-left: 0;
+    white-space: nowrap;
 }
 
 .spm-button.kelola-excel-button:disabled {

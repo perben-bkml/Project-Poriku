@@ -18,6 +18,8 @@ import { createHash, randomInt } from 'node:crypto';
 import {AKSI_BP_LOG_SHEET, AKSI_BP_LOG_HEAD, aksiBpError, aksiBpSource,
     aksiLegacyGroups, parseAksiBpLog, planAksiBp, aksiBpLogRequests, aksiBpMoveLog} from './lib/aksiPembayaranBp.js';
 import { pjkSpmFromSpp, missingPjkSpmWrites } from './lib/pjkSpm.js';
+import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppKey,
+    saktiPaymentDate, saktiSpmKey, saktiSpmKeys } from './lib/saktiDrpp.js';
 import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetailQuery,
     bacaRincianSpm, spmDetailError} from './lib/anggaranSpm.js';
 import {registerAnggaranPeriod, periodDate} from './lib/anggaranPeriod.js';
@@ -233,6 +235,7 @@ const ROUTE_ROLES = {
     // Kelola Pengajuan, Monitoring DRPP
     "GET /bendahara/kelola-ajuan": ADMIN,
     "POST /bendahara/kelola-ajuan/ekspor-hari-ini": ADMIN,
+    "POST /bendahara/kelola-ajuan/impor-sakti": ADMIN,
     "GET /bendahara/batas-gup": ADMIN,
     "PUT /bendahara/batas-gup": ADMIN,
     "POST /bendahara/aksi-ajuan": ADMIN,
@@ -1292,6 +1295,7 @@ const AJUAN_FLOWS = {
         perbaikanColumn: "U",
         adminPengubahColumn: "V",
         drppLinkColumn: "W",
+        saktiLinkColumn: "X",
         tableColumnCount: 22,
         hasRequestTanggal: true,
         antrianMap: null, // already the canonical layout
@@ -3090,6 +3094,10 @@ app.post("/bendahara/kelola-ajuan/ekspor-hari-ini", async (req, res) => {
     }
 });
 
+const SAKTI_ANTRIAN = `'${AJUAN_FLOWS.gup.antrianSheet}'`;
+const SAKTI_MIRROR = `'${AJUAN_FLOWS.verif.antrianSheet}'`;
+const saktiLinkIndex = AJUAN_FLOWS.gup.saktiLinkColumn.charCodeAt(0) - 65;
+
 const AKSI_DRPP_LINK_RANGE = `'Write Antrian'!${AJUAN_FLOWS.gup.drppLinkColumn}`;
 const AKSI_DRPP_LINK_KEY = "aksiDrppPdf";
 const driveFolderIdDrpp = process.env.DRIVE_FOLDER_ID_DRPP?.trim();
@@ -3194,11 +3202,9 @@ async function saveAksiPengajuan(req, res) {
             sheets,
             spreadsheetId,
             [
-                // Through R: also retain the pre-save SP2D date for contribution adoption.
-                "'Write Antrian'!A:R",
-                `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.antrianLastColumn}`,
+                SAKTI_ANTRIAN,
+                SAKTI_MIRROR,
                 ...(monitoringDrppData ? [`'Monitoring DRPP'!B:${DRPP_ADMIN_COLUMN}`] : []),
-                ...(hasDrppRows ? [`${AKSI_DRPP_LINK_RANGE}:${AJUAN_FLOWS.gup.drppLinkColumn}`] : []),
             ],
         );
 
@@ -3224,19 +3230,26 @@ async function saveAksiPengajuan(req, res) {
             if (cutoffError) return res.status(400).json({message: cutoffError});
         }
 
+        const saktiLink = readSaktiLink(previousAntrianRow[saktiLinkIndex]);
         let preparedBp=null;
         if (documentData !== undefined) {
+            const expectedSaktiNumbers = saktiLink ? [trimmed(previousAntrianRow[9]), trimmed(previousAntrianRow[10])] : null;
+            if (JSON.stringify(req.body.saktiNumbers ?? null) !== JSON.stringify(expectedSaktiNumbers)) {
+                throw aksiBpError("Data SAKTI berubah. Buka kembali Aksi Pengajuan sebelum menyimpan.", 409);
+            }
             if (!monitoringDrppData || String(monitoringDrppData.trans_id).trim()!==String(no_antri).trim())
                 throw aksiBpError('Identitas rincian DRPP tidak sesuai dengan pengajuan.');
-            preparedBp=await prepareAksiPembayaranBp(req,allRows[rowIndex-1],getAntrianResponse.data.valueRanges[2]?.values || []);
-            if (preparedBp.plan && !req.body.skipPembayaranBp) {
+            if (!saktiLink) {
+                preparedBp=await prepareAksiPembayaranBp(req,previousAntrianRow,getAntrianResponse.data.valueRanges[2]?.values || []);
+            }
+            if (preparedBp?.plan && !req.body.skipPembayaranBp) {
                 const {plan}=preparedBp, token=req.body.bpPreviewToken;
                 const changed=plan.changes.length>0 || plan.registrations.length>0;
                 if (token && token!==plan.token && changed || !token && plan.additions.length) {
                     const error=aksiBpError('Data Pembayaran BP berubah atau Nomor SPM sudah ada. Periksa penambahan nominal dan konfirmasi kembali.',409);
                     error.code='BP_CONFIRMATION_REQUIRED';error.preview=publicAksiBpPreview(preparedBp);throw error;
                 }
-            } else if (preparedBp.plan && req.body.skipPembayaranBp) {
+            } else if (preparedBp?.plan && req.body.skipPembayaranBp) {
                 const matchedSpms=[...new Set((drppProcess===false ? [] : documentData).map(row=>spmDigits(row?.spm)).filter(Boolean))];
                 if (!matchedSpms.length) throw aksiBpError('Nomor SPM yang sudah ada tidak ditemukan pada rincian DRPP. Muat ulang sebelum menyimpan.',409);
                 const paymentDates=matchedSpms.map(spm=>preparedBp.snapshot.payments
@@ -3249,9 +3262,33 @@ async function saveAksiPengajuan(req, res) {
             }
         }
 
-        const oldDrppLinks = getAntrianResponse.data.valueRanges[3]?.values?.[rowIndex - 1]?.[0] ?? "";
+        const oldDrppLinks = previousAntrianRow[columnIndexOf(AJUAN_FLOWS.gup.drppLinkColumn)] ?? "";
         const savedByNumber = aksiDrppLinksByNumber(previousAntrianRow[8], oldDrppLinks);
         const savedLinks = new Set([...savedByNumber.values()].flat().filter(Boolean));
+        const mirrorMatch = matchMirrorAntrianRow(mirrorRows, previousAntrianRow, "update");
+        let managedDate;
+        let managedLink;
+        let writeManagedDate = false;
+        if (saktiLink && hasDrppRows) {
+            if (activeDrppRows.some(row => {
+                const sppKey = saktiSpmKey(row.spp);
+                const spmKey = saktiSpmKey(row.spm);
+                return (filled(row.spp) || filled(row.spm)) && (!sppKey || sppKey !== spmKey);
+            })) throw aksiBpError("Nomor SPP dan SPM pada DRPP SAKTI harus menggunakan nomor dasar yang sama.");
+            const spms = activeDrppRows.length && activeDrppRows.every(row => saktiSpmKey(row.spm))
+                ? saktiSpmKeys(spm) : [];
+            const sameSpms = saktiSpmsEqual(saktiLink.spms, spms);
+            writeManagedDate = !sameSpms || drppProcess === false;
+            managedDate = "";
+            let syncDate = sameSpms ? saktiLink.date : "";
+            if (spms.length && !sameSpms) {
+                const nextRow = [...previousAntrianRow];
+                nextRow[17] = "";
+                const result = saktiAjuanDate(nextRow, null, null, spms, await readSaktiPayments(req));
+                managedDate = syncDate = result.date || "";
+            }
+            managedLink = drppProcess === false ? "" : writeSaktiLink(spms, syncDate);
+        }
         const drppLinks = activeDrppRows.map(row => {
             const savedLink = savedByNumber.get(trimmed(row.drpp))?.shift() || "";
             return filled(row.drpp) && savedLinks.has(row.drppLink) ? row.drppLink : savedLink;
@@ -3332,7 +3369,6 @@ async function saveAksiPengajuan(req, res) {
         // One RAW batch across both sheets. RAW because USER_ENTERED above would parse
         // "00041" down to 41 and coerce a date into a serial; batchUpdate takes ranges on
         // any sheet, so this stays a single request however many of the cells apply.
-        const mirrorMatch = matchMirrorAntrianRow(mirrorRows, allRows[rowIndex - 1], "update");
         const { antrianSheet: verifSheet, pjk } = AJUAN_FLOWS.verif;
         const cellAt = (sheet, column, row, value) => ({
             range: `'${sheet}'!${column}${row}`,
@@ -3343,24 +3379,31 @@ async function saveAksiPengajuan(req, res) {
         // screen reads shows it blank without this
         const effectiveSpp=monitoringDrppData ? spp : previousAntrianRow[9];
         if (mirrorMatch) rawCells.push(cellAt(verifSheet, pjk.spp, mirrorMatch.row, formatNomorSpp(effectiveSpp)));
-        if (mirrorMatch && !filled(mirrorMatch.canonical[10]) && pjkSpmFromSpp(effectiveSpp)) {
+        if (mirrorMatch && managedLink !== undefined) {
+            rawCells.push(cellAt(verifSheet, pjk.spm, mirrorMatch.row, trimmed(spm)));
+        } else if (mirrorMatch && !filled(mirrorMatch.canonical[10]) && pjkSpmFromSpp(effectiveSpp)) {
             rawCells.push(cellAt(verifSheet, pjk.spm, mirrorMatch.row, pjkSpmFromSpp(effectiveSpp)));
+        }
+        if (managedLink !== undefined && managedLink !== previousAntrianRow[saktiLinkIndex]) {
+            rawCells.push(cellAt(antrianSheet, AJUAN_FLOWS.gup.saktiLinkColumn, rowIndex, managedLink));
         }
         // Only when Buat DRPP was part of this save; an unrelated save carries no
         // documentData and would otherwise clear these
         if (monitoringDrppData) {
-            const sp2dValue = preparedBp?.skipBpWrite
+            const sp2dValue = managedDate ?? (preparedBp?.skipBpWrite
                 ? preparedBp.existingTanggalSp2d
-                : trimmed(tanggalSp2d);
+                : trimmed(tanggalSp2d));
             // rowIndex 1 is the header, and R1 holds the id counter
-            if (rowIndex > 1) {
+            if (rowIndex > 1 && (!saktiLink || writeManagedDate)) {
                 rawCells.push(cellAt(AJUAN_FLOWS.gup.antrianSheet, AJUAN_FLOWS.gup.tanggalSp2dColumn, rowIndex, sp2dValue));
             }
             // For GUP/PTUP the DRPP side decides Maju SPM, so a Nomor SPM here is what
             // marks the mirror as gone to SPM
             if (mirrorMatch) {
                 rawCells.push(cellAt(verifSheet, pjk.majuSpm, mirrorMatch.row, trimmed(spm) ? "yes" : ""));
-                rawCells.push(cellAt(verifSheet, pjk.tanggalSp2d, mirrorMatch.row, sp2dValue));
+                if (!saktiLink || writeManagedDate) {
+                    rawCells.push(cellAt(verifSheet, pjk.tanggalSp2d, mirrorMatch.row, sp2dValue));
+                }
             }
         }
         if (rawCells.length) {
@@ -3618,19 +3661,26 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
         // Fetch the relevant columns with backoff
         const {data: {valueRanges}} = await readRanges(sheets, spreadsheetId, [
-            "Monitoring DRPP!B2:G", "'Write Antrian'!A3:A", "'Write Antrian'!I3:I",
-            `${AKSI_DRPP_LINK_RANGE}3:${AJUAN_FLOWS.gup.drppLinkColumn}`,
+            "Monitoring DRPP!B2:G", SAKTI_ANTRIAN,
         ]);
-        const queueIndex = (valueRanges[1].values || []).findIndex(row => trimmed(row[0]) === trimmed(trans_id));
-        const drppLinks = aksiDrppLinksByNumber(valueRanges[2].values?.[queueIndex]?.[0], valueRanges[3].values?.[queueIndex]?.[0]);
+        const queueRow = (valueRanges[1].values || []).slice(2).find(row => trimmed(row[0]) === trimmed(trans_id));
+        const saktiManaged = Boolean(readSaktiLink(queueRow?.[saktiLinkIndex]));
+        const drppLinks = aksiDrppLinksByNumber(queueRow?.[8], queueRow?.[columnIndexOf(AJUAN_FLOWS.gup.drppLinkColumn)]);
         const monitoringRows = aksiMonitoringDrppRows(valueRanges[0].values || [], trans_id);
-        const numbers = aksiSpmNumbers(spm);
-        const details = await readAksiDrppSpmDetails(req, spreadsheetId, trans_id, numbers);
-        const matchedRows = resolveAksiDrppRows(monitoringRows, numbers, details).map(row => ({
+        const numbers = aksiSpmNumbers(saktiManaged ? queueRow[10] : spm);
+        const details = saktiManaged ? [] : await readAksiDrppSpmDetails(req, spreadsheetId, trans_id, numbers);
+        const documentRows = saktiManaged ? monitoringRows.map(row => {
+            const spm = numbers.find(number => saktiSpmKey(number) === saktiSpmKey(row.spp)) || "";
+            return { ...row, spm, spmUnresolved: Boolean(row.spp && !spm) };
+        }) : resolveAksiDrppRows(monitoringRows, numbers, details);
+        const matchedRows = documentRows.map(row => ({
             ...row, drppLink: drppLinks.get(trimmed(row.drpp))?.shift() || "",
         }));
         if (!matchedRows.length) return res.status(404).json({error:'No matching data found'});
-        return res.status(200).json({data:matchedRows,warning:matchedRows.some(r=>r.spmUnresolved)
+        return res.status(200).json({data:matchedRows,
+            saktiNumbers: saktiManaged ? [trimmed(queueRow[9]), trimmed(queueRow[10])] : null,
+            tanggalSp2d: saktiManaged ? toIsoDate(queueRow[17]) : undefined,
+            warning:matchedRows.some(r=>r.spmUnresolved)
             ? 'Nomor SPM beberapa DRPP belum dapat dipastikan. Isi Nomor SPM yang sesuai sebelum menyimpan.' : ''});
 
     } catch (error) {
@@ -8839,6 +8889,244 @@ function aksiUnitKerja(satker) {
     return alias ? UNIT_KERJA_AJUAN_ALIAS[alias] : SATKER_UNIT_KERJA[name];
 }
 
+const saktiValue = (sheet, column, row, value) => ({ range: `${sheet}!${column}${row}`, values: [[value]] });
+const saktiStoredDate = value => periodDate(toIsoDate(value)) || trimmed(value);
+const saktiSpmsEqual = (left, right) => left.join(",") === right.join(",");
+
+async function readSaktiPayments(req) {
+    const bpId = getSpreadsheetId(req, "PEMBAYARAN_BP");
+    if (!bpId) return [];
+    const response = await readRange(sheets, bpId,
+        `'${pembayaranBpSheetName(req)}'!C${PEMBAYARAN_BP_FIRST_ROW}:G`);
+    return (response.data.values || []).flatMap(([date, spm, , , unit]) => {
+        const key = saktiSpmKey(spm);
+        return key ? [{ spm: key, unit: normalizeSatker(unit), date: periodDate(toIsoDate(date)) }] : [];
+    });
+}
+
+function saktiAjuanDate(row, mirrorRow, link, spms, payments) {
+    const result = saktiPaymentDate(spms, normalizeSatker(aksiUnitKerja(row[11])), payments);
+    if (!result.date) return result;
+    const dates = [saktiStoredDate(row[17]), saktiStoredDate(mirrorRow?.[17])];
+    if (dates.some(date => date && date !== result.date && date !== link?.date)) {
+        return { status: "review", reason: "Tanggal SP2D yang sudah tersimpan berbeda. Periksa Aksi Pengajuan dan Pembayaran BP." };
+    }
+    return result;
+}
+
+function saktiDateWrites(writes, row, rowNumber, mirror, mirrorRows, date) {
+    if (date && saktiStoredDate(row[17]) !== date) {
+        writes.push(saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.tanggalSp2dColumn, rowNumber, date));
+    }
+    if (date && mirror && saktiStoredDate(mirrorRows[mirror.row - 1]?.[17]) !== date) {
+        writes.push(saktiValue(SAKTI_MIRROR, AJUAN_FLOWS.verif.pjk.tanggalSp2d, mirror.row, date));
+    }
+}
+
+async function planSaktiImport(req, source) {
+    const year = getRequestYear(req);
+    const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+    const results = parseSaktiDrpp(source, year);
+    if (!results.length || results.length > 200) throw aksiBpError("Tempel 1 sampai 200 baris DRPP dari SAKTI.");
+    const [{ data: { valueRanges } }, payments] = await Promise.all([
+        readRanges(sheets, spreadsheetId, [SAKTI_ANTRIAN, SAKTI_MIRROR, "'Monitoring DRPP'!B2:G"]),
+        readSaktiPayments(req),
+    ]);
+    const [antrian, mirrorRows, monitoring] = valueRanges.map(range => range.values || []);
+    const ajuanById = new Map();
+    for (const [index, row] of antrian.entries()) {
+        const id = trimmed(row[0]);
+        if (index < 2 || !id) continue;
+        ajuanById.set(id, ajuanById.has(id) ? null : { row, number: index + 1 });
+    }
+    const monitoringByDrpp = new Map();
+    const monitoringByAjuan = new Map();
+    for (const [index, row] of monitoring.entries()) {
+        const id = trimmed(row[0]);
+        if (!id || !trimmed(row[3])) continue;
+        const key = saktiDrppKey(row[3], year);
+        const detail = { row, id, key, number: index + 2 };
+        if (!monitoringByAjuan.has(id)) monitoringByAjuan.set(id, []);
+        monitoringByAjuan.get(id).push(detail);
+        if (!key) continue;
+        if (!monitoringByDrpp.has(key)) monitoringByDrpp.set(key, []);
+        monitoringByDrpp.get(key).push(detail);
+    }
+
+    const matchedByAjuan = new Map();
+    for (const result of results) {
+        if (result.issue) continue;
+        const [match, duplicate] = monitoringByDrpp.get(result.key) || [];
+        const ajuan = ajuanById.get(match?.id);
+        if (!match) result.issue = "DRPP belum ditemukan di Monitoring DRPP.";
+        else if (duplicate || !ajuan) result.issue = "DRPP atau nomor antrian ditemukan lebih dari sekali atau tidak lengkap.";
+        else if (!["gup", "ptup"].includes(trimmed(ajuan.row[3]).toLowerCase())
+            || normalizeSatker(ajuan.row[11]) !== normalizeSatker(match.row[2])) {
+            result.issue = "Jenis pengajuan atau Unit Kerja tidak sesuai dengan Monitoring DRPP.";
+        } else if (saktiAmount(match.row[5]) !== result.amount) {
+            result.issue = "Jumlah SAKTI berbeda dengan Nominal DRPP di Poriku.";
+        } else if (filled(match.row[4]) && saktiSpmKey(match.row[4]) !== saktiSpmKey(result.spp)) {
+            result.issue = "Nomor SPP sudah terisi dengan nomor berbeda.";
+        } else {
+            result.ajuan = match.id;
+            if (!matchedByAjuan.has(match.id)) matchedByAjuan.set(match.id, new Map());
+            matchedByAjuan.get(match.id).set(match.number, result);
+        }
+    }
+
+    const writes = [];
+    for (const [id, matches] of matchedByAjuan) {
+        const { row, number } = ajuanById.get(id);
+        const details = monitoringByAjuan.get(id);
+        const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row);
+        const [mirror] = mirrorMatches;
+        const link = readSaktiLink(row[saktiLinkIndex]);
+        const summaryDrpps = trimmed(row[8]).split(",").map(value => saktiDrppKey(value, year));
+        const proposedSpps = details.map(detail => matches.get(detail.number)?.spp || trimmed(detail.row[4]));
+        const spp = [...new Set(proposedSpps.filter(Boolean))].join(", ");
+        const spm = pjkSpmFromSpp(spp);
+        const summarySpms = saktiSpmKeys(spm);
+        const sourceKeys = [row[9], row[10], mirror?.canonical[9], mirror?.canonical[10]]
+            .filter(filled).map(saktiSpmKeys);
+        let issue;
+        if (mirrorMatches.length > 1) issue = "Pengajuan memiliki lebih dari satu pasangan di Verifikasi PJK.";
+        else if (filled(row[saktiLinkIndex]) && !link) issue = "Kolom tautan SAKTI sudah berisi data lain.";
+        else if (summaryDrpps.length !== details.length || new Set(summaryDrpps).size !== details.length
+            || details.some(detail => !detail.key || !summaryDrpps.includes(detail.key))) {
+            issue = "Daftar DRPP di pengajuan dan Monitoring DRPP berbeda.";
+        } else if (sourceKeys.some(keys => !keys.length || keys.some(key => !summarySpms.includes(key)))) {
+            issue = "Nomor SPP atau SPM yang tersimpan berbeda. Periksa Aksi Pengajuan.";
+        }
+        if (issue) {
+            for (const result of matches.values()) result.issue = issue;
+            continue;
+        }
+
+        const spms = proposedSpps.every(value => saktiSpmKey(value)) ? summarySpms : [];
+        const date = saktiAjuanDate(row, mirror && mirrorRows[mirror.row - 1], link, spms, payments);
+        const nextLink = writeSaktiLink(spms, date.date || link?.date || "");
+        const groupWrites = [];
+        const update = (sheet, column, index, previous, value) => {
+            if (trimmed(previous) !== value) groupWrites.push(saktiValue(sheet, column, index, value));
+        };
+        update(SAKTI_ANTRIAN, "J", number, row[9], spp);
+        update(SAKTI_ANTRIAN, "K", number, row[10], spm);
+        update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, row[saktiLinkIndex], nextLink);
+        saktiDateWrites(groupWrites, row, number, mirror, mirrorRows, date.date);
+        if (mirror) {
+            const { pjk } = AJUAN_FLOWS.verif;
+            update(SAKTI_MIRROR, pjk.spp, mirror.row, mirror.canonical[9], spp);
+            update(SAKTI_MIRROR, pjk.spm, mirror.row, mirror.canonical[10], spm);
+            update(SAKTI_MIRROR, pjk.majuSpm, mirror.row, mirrorRows[mirror.row - 1]?.[16], "yes");
+        }
+        for (const detail of details) {
+            const result = matches.get(detail.number);
+            if (result) update("'Monitoring DRPP'", "F", detail.number, detail.row[4], result.spp);
+        }
+        if (groupWrites.length && req.viewer?.name) {
+            update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.adminPengubahColumn, number, row[21], req.viewer.name);
+        }
+        writes.push(...groupWrites);
+        for (const result of matches.values()) {
+            result.date = date.date || "";
+            result.status = date.status;
+            result.reason = date.reason;
+            result.changed = Boolean(groupWrites.length);
+        }
+    }
+    const token = createHash("sha256").update(JSON.stringify({ year, spreadsheetId, results, writes })).digest("hex");
+    return { spreadsheetId, results, writes, token };
+}
+
+async function ensureSaktiLinkColumn(spreadsheetId) {
+    const response = await withBackoff(() => sheets.spreadsheets.get({
+        spreadsheetId, fields: "sheets(properties(sheetId,title,gridProperties(columnCount)))",
+    }));
+    const sheet = response.data.sheets?.find(item => item.properties.title === AJUAN_FLOWS.gup.antrianSheet)?.properties;
+    const count = sheet?.gridProperties?.columnCount;
+    if (!count) throw aksiBpError("Tab Write Antrian tidak ditemukan.", 409);
+    if (count > saktiLinkIndex) return;
+    await withBackoff(() => sheets.spreadsheets.batchUpdate({
+        spreadsheetId,
+        requestBody: { requests: [{ appendDimension: {
+            sheetId: sheet.sheetId, dimension: "COLUMNS", length: saktiLinkIndex + 1 - count,
+        }}] },
+    }));
+}
+
+app.post("/bendahara/kelola-ajuan/impor-sakti", async (req, res) => {
+    try {
+        const { source, token } = req.body || {};
+        if (typeof source !== "string" || !source.trim() || source.length > 50000) {
+            throw aksiBpError("Tempel data DRPP dari SAKTI (maksimal 50.000 karakter).");
+        }
+        const run = async () => {
+            const plan = await planSaktiImport(req, source);
+            if (token !== undefined) {
+                if (token !== plan.token) throw aksiBpError("Data berubah. Periksa pratinjau terbaru sebelum menyimpan.", 409);
+                if (plan.writes.length) {
+                    await ensureSaktiLinkColumn(plan.spreadsheetId);
+                    await writeRanges(sheets, plan.spreadsheetId, plan.writes);
+                    forgetPjkDrppSheets(plan.spreadsheetId);
+                }
+            }
+            return { rows: plan.results, token: plan.token, saved: token !== undefined };
+        };
+        res.json(await (token === undefined ? run() : queueDrppWrite(req, run)));
+    } catch (error) {
+        if (!error.statusCode) console.error("Impor DRPP SAKTI:", error);
+        res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : "Gagal memproses impor DRPP SAKTI." });
+    }
+});
+
+// The Pembayaran BP save already holds the same lock used by the SAKTI import.
+async function syncSaktiDatesAfterPayment(req, nomorSpm) {
+    const key = saktiSpmKey(nomorSpm);
+    const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+    if (!key || !spreadsheetId) return "";
+    try {
+        const source = await readRange(sheets, spreadsheetId, SAKTI_ANTRIAN);
+        const candidates = (source.data.values || []).flatMap((row, index) => {
+            const link = readSaktiLink(row[saktiLinkIndex]);
+            return index >= 2 && filled(row[0]) && link?.spms.includes(key)
+                && saktiSpmsEqual(link.spms, saktiSpmKeys(row[10])) ? [{ row, number: index + 1, link }] : [];
+        });
+        if (!candidates.length) return "";
+        const [payments, mirrorResponse] = await Promise.all([
+            readSaktiPayments(req),
+            readRange(sheets, spreadsheetId, SAKTI_MIRROR),
+        ]);
+        const mirrorRows = mirrorResponse.data.values || [];
+        const writes = [];
+        let needsReview = false;
+        for (const { row, number, link } of candidates) {
+            const mirrors = findMirrorAntrianMatches(mirrorRows, row);
+            if (mirrors.length > 1) {
+                needsReview = true;
+                continue;
+            }
+            const [mirror] = mirrors;
+            const result = saktiAjuanDate(row, mirror && mirrorRows[mirror.row - 1], link, link.spms, payments);
+            if (!result.date) {
+                needsReview ||= result.status === "review";
+                continue;
+            }
+            saktiDateWrites(writes, row, number, mirror, mirrorRows, result.date);
+            if (result.date !== link.date) {
+                writes.push(saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, writeSaktiLink(link.spms, result.date)));
+            }
+        }
+        if (writes.length) {
+            await writeRanges(sheets, spreadsheetId, writes);
+            forgetPjkDrppSheets(spreadsheetId);
+        }
+        return needsReview ? " Periksa kecocokan Tanggal SP2D di Impor dari SAKTI." : "";
+    } catch (error) {
+        console.error("Sinkronisasi Tanggal SP2D SAKTI:", error);
+        return " Sinkronisasi Tanggal SP2D gagal. Periksa kembali di Impor dari SAKTI.";
+    }
+}
+
 const spmDigits = (value) => String(value ?? "").replace(/\D/g, "").replace(/^0+/, "");
 
 // Aksi-Pengajuan only ever serves the gup flow, and the sheet's Jenis list has no PTUP.
@@ -8996,10 +9284,11 @@ app.post('/bendahara/aksi-ajuan/pembayaran-bp-preview',async(req,res)=>{
     try {
         if (!trimmed(req.body.transId)) throw aksiBpError('Identitas pengajuan wajib diisi.');
         const sourceId=getSpreadsheetId(req,'AJUAN');
-        const response=await readRanges(sheets,sourceId,["'Write Antrian'!A:R","'Monitoring DRPP'!B:I"]);
+        const response=await readRanges(sheets,sourceId,[SAKTI_ANTRIAN,"'Monitoring DRPP'!B:I"]);
         const source=(response.data.valueRanges[0].values || []).slice(2)
             .find(row=>String(row[0]).trim()===String(req.body.transId || '').trim());
         if (!source) throw aksiBpError('Pengajuan tidak ditemukan. Muat ulang halaman.',404);
+        if (readSaktiLink(source[saktiLinkIndex])) return res.json(publicAksiBpPreview({}));
         const load=()=>prepareAksiPembayaranBp(req,source,response.data.valueRanges[1].values || []);
         const bpId=getSpreadsheetId(req,'PEMBAYARAN_BP');
         const prepared=bpId ? await queuePembayaranBpFinance(bpId,load) : await load();
@@ -9337,7 +9626,7 @@ app.post("/bendahara/pembayaran-bp", handlePembayaranBpUpload, async (req, res) 
 
         const sheetId = await pembayaranBpSheetId(spreadsheetId, sheetName);
 
-        const targetRow = await queuePembayaranBpFinance(spreadsheetId, async () => {
+        const { targetRow, warning } = await queuePembayaranBpFinance(spreadsheetId, async () => {
             // The No formula counts column C, so the first row without one is ours
             const column = await readRange(sheets, spreadsheetId, `'${sheetName}'!C${PEMBAYARAN_BP_FIRST_ROW}:C`);
             const filled = (column.data.values || []).length;
@@ -9350,11 +9639,12 @@ app.post("/bendahara/pembayaran-bp", handlePembayaranBpUpload, async (req, res) 
                     ...pembayaranBpWriteRequests(sheetId, row, PEMBAYARAN_BP_RUNS_CREATE, built.cells),
                 ]},
             }));
-            return row;
+            const warning = await syncSaktiDatesAfterPayment(req, paddedNomorSpm(built));
+            return { targetRow: row, warning };
         });
         forgetPembayaranBpRows(spreadsheetId, sheetName);
 
-        return res.status(201).json({ message: "Data berhasil disimpan.", rowNumber: targetRow });
+        return res.status(201).json({ message: "Data berhasil disimpan." + warning, rowNumber: targetRow });
     } catch (error) {
         console.error("Error in POST /bendahara/pembayaran-bp:", error);
         return res.status(500).json({ message: "Gagal menyimpan data Pembayaran BP." });
@@ -9432,12 +9722,12 @@ app.patch("/bendahara/pembayaran-bp", handlePembayaranBpUpload, async (req, res)
             await withBackoff(()=>sheets.spreadsheets.batchUpdate({spreadsheetId,requestBody:{requests:[
                 ...pembayaranBpWriteRequests(sheetId,rowNumber,PEMBAYARAN_BP_RUNS_EDIT,built.cells),...move,
             ]}}));
-            return true;
+            return { warning: await syncSaktiDatesAfterPayment(req, paddedNomorSpm(built)) };
         });
         if (!saved) return;
         forgetPembayaranBpRows(spreadsheetId, sheetName);
 
-        return res.status(200).json({ message: "Data berhasil diperbarui.", rowNumber });
+        return res.status(200).json({ message: "Data berhasil diperbarui." + saved.warning, rowNumber });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({message:error.message});
         console.error("Error in PATCH /bendahara/pembayaran-bp:", error);

@@ -5,6 +5,7 @@ import { unduhExcel } from '../../lib/excel.js';
 import { WideTableCard } from '../../ui/cards.jsx';
 import BatasGup from './Batas-Gup.jsx';
 import CekFaDetail from './Cek-Fa-Detail.jsx';
+import ImporSakti from './Impor-Sakti.jsx';
 import { adminPengubahHead, headData1, headData2, headData3, headData4, headDataPjk, monthNames, STATUS_DIPERBAIKI } from './head-data.js';
 import PropTypes from "prop-types";
 
@@ -55,7 +56,7 @@ const SECTIONS = [
             empty: "Tidak ada pengajuan yang diajukan hari ini."},
     ]},
     {card: "Sudah Diajukan", monthFilter: true, tables: [
-        {id: "sudah-diajukan", title: "Pengajuan yang Sudah Diajukan", head: headData4,
+        {id: "sudah-diajukan", title: "Pengajuan yang Sudah Diajukan", head: headData4, imporSakti: true,
             source: completedRows, columns: [0, 2, 3, 4, 6, 11, 8, 9, 10, 7],
             empty: "Tidak ada pengajuan untuk periode ini."},
     ]},
@@ -93,7 +94,7 @@ function KelolaPengajuan(props) {
                 setIsLoading(false);
             }
         })();
-    }, [])
+    }, [retry])
 
     useEffect(() => {
         if (!month) return;
@@ -236,9 +237,14 @@ function KelolaPengajuan(props) {
             {active.tables.map(table => (
                 <WideTableCard key={table.id} title={table.title} tableHead={table.head} zoomId={`kelola-pengajuan:${table.id}`}
                     tableKey={active.monthFilter ? month : undefined}
-                    actions={table.excel && (
-                        <button className="spm-button kelola-excel-button" type="button" disabled={!checkedIds.length || exporting}
-                            onClick={buatExcel}>{exporting ? "Membuat Excel…" : "Buat excel"}</button>
+                    actions={(table.excel || table.imporSakti) && (
+                        <>
+                            {table.excel && (
+                                <button className="spm-button kelola-excel-button" type="button" disabled={!checkedIds.length || exporting}
+                                    onClick={buatExcel}>{exporting ? "Membuat Excel…" : "Buat excel"}</button>
+                            )}
+                            {table.imporSakti && <ImporSakti onSaved={() => setRetry(attempt => attempt + 1)} />}
+                        </>
                     )}
                     toolbar={active.monthFilter ? monthFilter : table.excel && exportError && (
                         <p className="kelola-empty" role="alert">{exportError}</p>

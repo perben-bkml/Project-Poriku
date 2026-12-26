@@ -3,9 +3,9 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { google } from "googleapis";
 import postgres from "postgres";
-import { kunciRealisasiTahun, REALISASI_LOCK, sinkronkanBarisRealisasi } from "./anggaranRealisasi.js";
-import { driveAttachmentMatches } from "./driveAttachment.js";
-import { changedDrppRows } from "./drppRows.js";
+import { kunciRealisasiTahun, REALISASI_LOCK, simpanSinkronRealisasi, sinkronkanBarisRealisasi } from "./anggaranRealisasi.js";
+import { driveAttachmentMatches, hasAttachmentCellValue } from "./driveAttachment.js";
+import { changedDrppCells } from "./drppRows.js";
 import { sheetsTransportOptions, withBackoff } from "./sheetsBackoff.js";
 
 test("Drive only reuses a verified attachment in the expected folder", async () => {
@@ -15,9 +15,11 @@ test("Drive only reuses a verified attachment in the expected folder", async () 
         size: String(upload.buffer.length),
         sha256Checksum: createHash("sha256").update(upload.buffer).digest("hex"),
     };
-    const drive = { files: { get: async ({ fileId, fields }) => {
+    const drive = { files: { get: async ({ fileId, fields }, options) => {
         assert.equal(fileId, "existing");
         assert.match(fields, /sha256Checksum/);
+        assert.equal(options.retry, false);
+        assert.ok(options.timeout > 0);
         return { data: current };
     } } };
     const matches = name => driveAttachmentMatches(drive, "existing", "folder", upload, name);
@@ -34,6 +36,23 @@ test("Drive only reuses a verified attachment in the expected folder", async () 
     assert.equal(await driveAttachmentMatches(drive, "", "folder", upload), false);
     drive.files.get = async () => { throw new Error("Drive unavailable"); };
     assert.equal(await matches("test.pdf"), false);
+});
+
+test("only an explicitly stored full-cell attachment link can skip a Sheets write", () => {
+    const name = "statement.pdf";
+    const url = "https://drive.google.com/file/d/synthetic";
+    const cell = {
+        userEnteredValue: { stringValue: name },
+        textFormatRuns: [{ format: { link: { uri: url } } }],
+    };
+    assert.equal(hasAttachmentCellValue(cell, name, url), true);
+    assert.equal(hasAttachmentCellValue(cell, "renamed.pdf", url), false);
+    assert.equal(hasAttachmentCellValue(cell, name, "https://drive.google.com/file/d/other"), false);
+    assert.equal(hasAttachmentCellValue({ ...cell, textFormatRuns: [
+        { startIndex: 3, format: { link: { uri: url } } },
+    ] }, name, url), false);
+    assert.equal(hasAttachmentCellValue({ ...cell, userEnteredValue: { formulaValue: "=HYPERLINK(...)" } }, name, url), false);
+    assert.equal(hasAttachmentCellValue({ ...cell, textFormatRuns: [] }, name, url), false);
 });
 
 test("Sheets quota retries use one budget and preserve SDK retries for transient 5xx responses", async () => {
@@ -64,12 +83,33 @@ test("Sheets quota retries use one budget and preserve SDK retries for transient
     assert.equal(requests, 1);
 });
 
-test("unchanged DRPP rows produce no write and adjacent edits are grouped", () => {
-    const stored = [[], ["first"], ["second", ""], ["third"], ["fourth"]];
-    assert.deepEqual(changedDrppRows(stored, 2, [["first", ""], ["second", ""]], "C"), []);
-    assert.deepEqual(changedDrppRows(stored, 2, [["new"], ["other"], ["third"], [""]], "C"), [
-        { range: "Monitoring DRPP!B2:C3", values: [["new"], ["other"]] },
-        { range: "Monitoring DRPP!B5:C5", values: [[""]] },
+test("retries require a quota rejection rather than a word in an ambiguous error", async () => {
+    const ambiguous = Object.assign(new Error("Upstream timeout near quota check"), { code: 500 });
+    const forbidden = Object.assign(new Error("Quota report access denied"), { code: 403 });
+    const throttle = { response: { status: 403, data: { error: { errors: [{ reason: "rateLimitExceeded" }] } } } };
+    const options = { maxRetries: 2, initialDelayMs: 0, maxDelayMs: 0 };
+    for (const failure of [ambiguous, forbidden]) {
+        let attempts = 0;
+        await assert.rejects(withBackoff(async () => { attempts++; throw failure; }, options), error => error === failure);
+        assert.equal(attempts, 1);
+    }
+    let attempts = 0;
+    const result = await withBackoff(async () => {
+        if (++attempts === 1) throw throttle;
+        return "ok";
+    }, options);
+    assert.equal(result, "ok");
+    assert.equal(attempts, 2);
+});
+
+test("DRPP skips unchanged cells at the edges and groups compatible adjacent edits", () => {
+    const stored = [[], ["first", "11", "note"], ["second", "22", "note"], ["third"], ["fourth", "", "note"]];
+    assert.deepEqual(changedDrppCells(stored, 4, [["third", "", ""]]), []);
+    assert.deepEqual(changedDrppCells(stored, 2, [
+        ["first", "10", "note"], ["second", "", "note"], ["third"], ["new", "", "updated"],
+    ]), [
+        { range: "Monitoring DRPP!C2:C3", values: [["10"], [""]] },
+        { range: "Monitoring DRPP!B5:D5", values: [["new", "", "updated"]] },
     ]);
 });
 
@@ -91,7 +131,12 @@ test("refresh changes only affected Anggaran groups and rolls back atomically", 
         sudah_sp2d: true, jenis_pengajuan: "GUP", status_pengajuan: "SUDAH SP2D",
         sumber_ambigu: false, tanggal_pengakuan: "2026-11-15", ...changes,
     });
-    const refresh = rows => sql.begin(trx => sinkronkanBarisRealisasi(trx, 2026, rows));
+    const refresh = rows => kunciRealisasiTahun(sql, 2026, async trx => {
+        await sinkronkanBarisRealisasi(trx, 2026, rows);
+        return simpanSinkronRealisasi(trx, 2026, {
+            barisSumber: rows.length, dilewati: 0, durasi: 10, detailVersi: 2, peringatan: { tanpaInduk: 0 },
+        });
+    });
     const read = () => sql`SELECT id, tahun, alur, trans_id, nominal::int FROM anggaran_realisasi_baris ORDER BY id`;
     const writes = () => statements.filter(statement => /^(INSERT INTO|DELETE FROM) anggaran_realisasi_baris/.test(statement.trim()));
     try {
@@ -103,13 +148,22 @@ test("refresh changes only affected Anggaran groups and rolls back atomically", 
             sudah_sp2d boolean, nomor_spm text, jenis_pengajuan text, status_pengajuan text,
             sumber_ambigu boolean, tanggal_pengakuan text
         )`;
+        await sql`CREATE TEMP TABLE anggaran_realisasi_sinkron (
+            tahun integer PRIMARY KEY, disegarkan_pada timestamptz, baris_sumber integer,
+            dilewati integer, durasi_ms integer, detail_versi integer, detail_peringatan jsonb
+        )`;
         const original = [row("1"), row("1"), row("2"), row("2", { alur: "verif" }), row("3")];
         await sql.begin(trx => sinkronkanBarisRealisasi(trx, 2025, [row("1", { tahun: 2025 })]));
-        await refresh(original);
+        const firstSync = await refresh(original);
+        assert.equal(firstSync.baris_sumber, original.length);
+        assert.deepEqual(firstSync.detail_peringatan, { tanpaInduk: 0 });
         const saved = await read();
         assert.equal(saved.length, 6);
         statements.length = 0;
-        await refresh([...original].reverse());
+        const secondSync = await refresh([...original].reverse());
+        const [storedSync] = await sql`SELECT disegarkan_pada, baris_sumber, dilewati, durasi_ms, detail_versi, detail_peringatan
+            FROM anggaran_realisasi_sinkron WHERE tahun = 2026`;
+        assert.deepEqual(secondSync, storedSync);
         assert.equal(writes().length, 0);
         assert.deepEqual([...(await read())], [...saved]);
 

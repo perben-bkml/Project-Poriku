@@ -23,9 +23,9 @@ import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppDo
 import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetailQuery,
     bacaRincianSpm, spmDetailError} from './lib/anggaranSpm.js';
 import {registerAnggaranPeriod, periodDate} from './lib/anggaranPeriod.js';
-import { kunciRealisasiTahun, REALISASI_LOCK, sinkronkanBarisRealisasi } from './lib/anggaranRealisasi.js';
-import { driveAttachmentMatches } from './lib/driveAttachment.js';
-import { changedDrppRows } from './lib/drppRows.js';
+import { kunciRealisasiTahun, REALISASI_LOCK, simpanSinkronRealisasi, sinkronkanBarisRealisasi } from './lib/anggaranRealisasi.js';
+import { driveAttachmentMatches, hasAttachmentCellValue } from './lib/driveAttachment.js';
+import { changedDrppCells } from './lib/drppRows.js';
 import { sheetsTransportOptions, withBackoff } from './lib/sheetsBackoff.js';
 
 
@@ -3458,7 +3458,7 @@ async function saveAksiPengajuan(req, res) {
                     const range = `Monitoring DRPP!B${firstRow}:${DRPP_ADMIN_COLUMN}${firstRow + newRowCount - 1}`;
                     await writeRange(sheets, spreadsheetId, range, rowsToWrite, "RAW");
                 } else {
-                    const writes = changedDrppRows(monitoringRows, firstRow, rowsToWrite, DRPP_ADMIN_COLUMN);
+                    const writes = changedDrppCells(monitoringRows, firstRow, rowsToWrite);
                     if (writes.length) await writeRanges(sheets, spreadsheetId, writes, "RAW");
                 }
             }
@@ -6947,9 +6947,12 @@ async function hitungBelanja(spreadsheetId) {
 }
 
 async function segarkanRealisasi(tahun, paksa) {
-    await kunciRealisasiTahun(sql, tahun, async trx => {
+    return kunciRealisasiTahun(sql, tahun, async trx => {
         // Another instance may have refreshed this year while we waited for the lock.
-        if (!paksa && realisasiSegar(await bacaSinkronRealisasi(tahun, trx))) return;
+        if (!paksa) {
+            const sinkron = await bacaSinkronRealisasi(tahun, trx);
+            if (realisasiSegar(sinkron)) return sinkron;
+        }
 
         const mulai = Date.now();
         const spreadsheetId = getSpreadsheetIdForYear(tahun, "AJUAN");
@@ -6972,12 +6975,7 @@ async function segarkanRealisasi(tahun, paksa) {
             // Legacy storage name: now the flow-specific realization eligibility flag.
             sudah_sp2d: row.diakuiRealisasi,
         })));
-        await trx`
-            INSERT INTO anggaran_realisasi_sinkron (tahun, disegarkan_pada, baris_sumber, dilewati, durasi_ms, detail_versi, detail_peringatan)
-            VALUES (${tahun}, statement_timestamp(), ${barisSumber}, ${dilewati}, ${durasi}, ${SPM_DETAIL_VERSION}, ${trx.json(peringatan)}::jsonb)
-            ON CONFLICT (tahun) DO UPDATE SET disegarkan_pada = EXCLUDED.disegarkan_pada,
-                baris_sumber = EXCLUDED.baris_sumber, dilewati = EXCLUDED.dilewati, durasi_ms = EXCLUDED.durasi_ms,
-                detail_versi = EXCLUDED.detail_versi, detail_peringatan = EXCLUDED.detail_peringatan`;
+        return simpanSinkronRealisasi(trx, tahun, { barisSumber, dilewati, durasi, detailVersi: SPM_DETAIL_VERSION, peringatan });
     });
 }
 
@@ -7254,7 +7252,8 @@ async function tandaiRealisasiUsang(tahun) {
     if (!tahun) return;
     try {
         await kunciRealisasiTahun(sql, tahun, async trx => {
-            await trx`UPDATE anggaran_realisasi_sinkron SET disegarkan_pada = NULL WHERE tahun = ${tahun}`;
+            await trx`UPDATE anggaran_realisasi_sinkron SET disegarkan_pada = NULL
+                WHERE tahun = ${tahun} AND disegarkan_pada IS NOT NULL`;
         });
     } catch (error) {
         if (error.code !== UNDEFINED_TABLE) console.error("Gagal menandai realisasi usang:", error);
@@ -7494,8 +7493,7 @@ app.get("/anggaran", async (req, res) => {
         try {
             sinkron = await bacaSinkronRealisasi(tahun);
             if (!realisasiSegar(sinkron)) {
-                await segarkanSekali(tahun);
-                sinkron = await bacaSinkronRealisasi(tahun);
+                sinkron = await segarkanSekali(tahun);
             }
             override = await bacaOverrideRealisasi(tahun);
             agregat = await bacaAgregatRealisasi(tahun, override);
@@ -7750,8 +7748,7 @@ app.post("/anggaran/realisasi/segarkan", async (req, res) => {
     try {
         const tahun = anggaranTahun(req);
         if (!tahun) return res.status(400).json({ message: "Tahun tidak valid." });
-        await segarkanSekali(tahun, true);
-        const sinkron = await bacaSinkronRealisasi(tahun);
+        const sinkron = await segarkanSekali(tahun, true);
         return res.status(200).json({
             tahun,
             sinkron: sinkron && {
@@ -9411,10 +9408,11 @@ app.patch("/bendahara/pembayaran-bp/rek-koran", handleRekKoranUpload, async (req
                 spreadsheetId,
                 includeGridData: true,
                 ranges: [`'${REK_KORAN_SHEET}'!C${rowNumber}:Q${rowNumber}`],
-                fields: "sheets(merges,data(rowData(values(formattedValue,hyperlink))))",
+                fields: "sheets(properties(sheetId),merges,data(rowData(values(formattedValue,hyperlink,userEnteredValue(stringValue),textFormatRuns(startIndex,format(link(uri)))))))",
             }));
             const sheet = snapshot.data.sheets?.[0];
-            const target = rekKoranToRow(sheet?.data?.[0]?.rowData?.[0]?.values, rowNumber, sheet?.merges);
+            const cells = sheet?.data?.[0]?.rowData?.[0]?.values;
+            const target = rekKoranToRow(cells, rowNumber, sheet?.merges);
 
             if (!target.satker) return { status: 404, message: "Baris tidak ditemukan, muat ulang halaman." };
             // Rows are addressed by position, so a row inserted above would move the target
@@ -9429,8 +9427,12 @@ app.patch("/bendahara/pembayaran-bp/rek-koran", handleRekKoranUpload, async (req
             const nama = rekKoranFileName(target.namaRekening, month, getRequestYear(req));
             const oldUrl = target.berkas[month].url;
             const url = await replaceDriveAttachment(req.file, driveFolderIdRekKoran, oldUrl, nama);
+            if (url === oldUrl && hasAttachmentCellValue(cells?.[REK_KORAN_FIRST_MONTH + month], nama, url)) {
+                pembayaranBpCache.delete(`rek-koran|${spreadsheetId}`);
+                return { nama, url };
+            }
 
-            const sheetId = await pembayaranBpSheetId(spreadsheetId, REK_KORAN_SHEET);
+            const sheetId = sheet.properties.sheetId;
             const columnIndex = rekKoranMonthColumn(month);
             await withBackoff(() => sheets.spreadsheets.batchUpdate({
                 spreadsheetId,

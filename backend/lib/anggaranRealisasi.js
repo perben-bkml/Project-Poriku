@@ -10,6 +10,17 @@ export function kunciRealisasiTahun(sql, tahun, task) {
     });
 }
 
+export async function simpanSinkronRealisasi(trx, tahun, { barisSumber, dilewati, durasi, detailVersi, peringatan }) {
+    const [sinkron] = await trx`
+        INSERT INTO anggaran_realisasi_sinkron (tahun, disegarkan_pada, baris_sumber, dilewati, durasi_ms, detail_versi, detail_peringatan)
+        VALUES (${tahun}, statement_timestamp(), ${barisSumber}, ${dilewati}, ${durasi}, ${detailVersi}, ${trx.json(peringatan)}::jsonb)
+        ON CONFLICT (tahun) DO UPDATE SET disegarkan_pada = EXCLUDED.disegarkan_pada,
+            baris_sumber = EXCLUDED.baris_sumber, dilewati = EXCLUDED.dilewati, durasi_ms = EXCLUDED.durasi_ms,
+            detail_versi = EXCLUDED.detail_versi, detail_peringatan = EXCLUDED.detail_peringatan
+        RETURNING disegarkan_pada, baris_sumber, dilewati, durasi_ms, detail_versi, detail_peringatan`;
+    return sinkron;
+}
+
 const KOLOM = [
     "trans_id", "alur", "unit_kerja_kunci", "nama", "nomor_spp", "tanggal", "kode_mak",
     "kode_akun", "nominal", "sudah_sp2d", "nomor_spm", "jenis_pengajuan", "status_pengajuan",

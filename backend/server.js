@@ -23,6 +23,10 @@ import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppDo
 import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetailQuery,
     bacaRincianSpm, spmDetailError} from './lib/anggaranSpm.js';
 import {registerAnggaranPeriod, periodDate} from './lib/anggaranPeriod.js';
+import { kunciRealisasiTahun, REALISASI_LOCK, sinkronkanBarisRealisasi } from './lib/anggaranRealisasi.js';
+import { driveAttachmentMatches } from './lib/driveAttachment.js';
+import { changedDrppRows } from './lib/drppRows.js';
+import { sheetsTransportOptions, withBackoff } from './lib/sheetsBackoff.js';
 
 
 // Initialize tools
@@ -57,76 +61,27 @@ const getFormattedDate = () => {
     }
 }
 
-//Exponential Backoff for GSheet API Limits
-async function withBackoff(apiCallFn, options = {}) {
-  const {
-    maxRetries = 5,               // Maximum number of retry attempts
-    initialDelayMs = 1000,        // Start with a 1 second delay
-    maxDelayMs = 30000,           // Maximum delay between retries (30 seconds)
-    factor = 2                    // Exponential factor (delay doubles each retry)
-  } = options;
-
-  let retries = 0;
-  let delay = initialDelayMs;
-
-  while (true) {
-    try {
-      return await apiCallFn();
-    } catch (error) {
-      // Check if error is due to rate limiting (Google's quota exceeded)
-      const isRateLimitError = 
-        error.code === 429 || 
-        (error.response && error.response.status === 429) ||
-        (error.message && (
-          error.message.includes("quota") || 
-          error.message.includes("rate limit") ||
-          error.message.includes("too many requests")
-        ));
-
-      if (!isRateLimitError || retries >= maxRetries) {
-        // If it's not a rate limit error or we've exceeded max retries, throw the error
-        throw error;
-      }
-
-      // Increment retry count
-      retries++;
-
-      // Log the retry attempt
-      console.log(`Rate limit exceeded. Retrying in ${delay}ms... (Attempt ${retries} of ${maxRetries})`);
-
-      // Wait for the calculated delay
-      await new Promise(resolve => setTimeout(resolve, delay));
-
-      // Increase delay for next potential retry (with a maximum limit)
-      delay = Math.min(delay * factor, maxDelayMs);
-    }
-  }
-}
-
 // REFACTOR: string helpers that were redefined inline in several routes
 const trimmed = (value) => String(value ?? "").trim();
 const filled = (value) => trimmed(value) !== "";
 // Drive rejects "/" in a file name, and both jenis labels and Status Pegawai can carry one
 const safePart = (value) => String(value ?? "").replace(/[\\/]/g, "-").trim();
 
-// REFACTOR: every Sheets call went through the same five line
-// withBackoff(async () => { return await client.spreadsheets.values.X({...}) }) wrapper.
-// These keep the backoff and the argument shape identical, just without the repetition.
 const readRange = (client, spreadsheetId, range, options = {}) =>
-    withBackoff(async () => client.spreadsheets.values.get({ spreadsheetId, range, ...options }));
+    withBackoff(() => client.spreadsheets.values.get({ spreadsheetId, range, ...options }, sheetsTransportOptions));
 
 const readRanges = (client, spreadsheetId, ranges, options = {}) =>
-    withBackoff(async () => client.spreadsheets.values.batchGet({ spreadsheetId, ranges, ...options }));
+    withBackoff(() => client.spreadsheets.values.batchGet({ spreadsheetId, ranges, ...options }, sheetsTransportOptions));
 
 const writeRange = (client, spreadsheetId, range, values, valueInputOption = "RAW") =>
-    withBackoff(async () => client.spreadsheets.values.update({
+    withBackoff(() => client.spreadsheets.values.update({
         spreadsheetId, range, valueInputOption, requestBody: { values },
-    }));
+    }, sheetsTransportOptions));
 
 const writeRanges = (client, spreadsheetId, data, valueInputOption = "RAW") =>
-    withBackoff(async () => client.spreadsheets.values.batchUpdate({
+    withBackoff(() => client.spreadsheets.values.batchUpdate({
         spreadsheetId, requestBody: { valueInputOption, data },
-    }));
+    }, sheetsTransportOptions));
 
 // Allowing CORS to get request and cookies from frontend
 const allowedOrigins = process.env.FRONTEND_ORIGIN 
@@ -414,7 +369,10 @@ const getRequestYear = (req) =>
 
 // Helper to get spreadsheet IDs based on year from request
 function getSpreadsheetId(req, type) {
-    const year = getRequestYear(req);
+    return getSpreadsheetIdForYear(getRequestYear(req), type);
+}
+
+function getSpreadsheetIdForYear(year, type) {
     const envKey = `SPREADSHEET_ID_${type.toUpperCase()}_${year}`;
     // Try year-specific first, then fall back to old format (without year suffix)
     return process.env[envKey] || process.env[`SPREADSHEET_ID_${type.toUpperCase()}`];
@@ -1856,6 +1814,12 @@ function driveFileIdFromLink(link) {
     return value.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1]
         || value.match(/[?&]id=([a-zA-Z0-9_-]+)/)?.[1]
         || null;
+}
+
+async function replaceDriveAttachment(file, folderId, existingLink, fileName) {
+    const id = /^https:\/\/drive\.google\.com\//i.test(existingLink ?? "") ? driveFileIdFromLink(existingLink) : null;
+    if (await driveAttachmentMatches(driveGaji, id, folderId, file, fileName)) return existingLink;
+    return uploadToDriveFolder(file, folderId, fileName);
 }
 
 // Removes the uploaded file itself. A file that is already gone counts as removed - the
@@ -3470,71 +3434,33 @@ async function saveAksiPengajuan(req, res) {
                 ];
             });
 
-            // Find Sheets ID with backoff
-            const sheetInfo = await withBackoff(async () => {
-                return await sheets.spreadsheets.get({ spreadsheetId });
-            });
+            if (existingStartRow && newRowCount !== existingRowCount) {
+                const sheetInfo = await withBackoff(() => sheets.spreadsheets.get({
+                    spreadsheetId, fields: "sheets.properties(sheetId,title)",
+                }));
+                const sheetId = sheetInfo.data.sheets.find(s => s.properties.title === "Monitoring DRPP").properties.sheetId;
+                const range = {
+                    sheetId, dimension: "ROWS",
+                    startIndex: existingStartRow + Math.min(existingRowCount, newRowCount) - 1,
+                    endIndex: existingStartRow + Math.max(existingRowCount, newRowCount) - 1,
+                };
+                const change = newRowCount > existingRowCount
+                    ? { insertDimension: { range, inheritFromBefore: false } }
+                    : { deleteDimension: { range } };
+                await withBackoff(() => sheets.spreadsheets.batchUpdate({
+                    spreadsheetId, requestBody: { requests: [change] },
+                }));
+            }
 
-            const DrppSheetId = sheetInfo.data.sheets.find((s) => s.properties.title === "Monitoring DRPP").properties.sheetId;
-
-            //Operator to add and delete empty row
-            if (existingStartRow) {
-                if (newRowCount > existingRowCount) {
-                    // INSERT rows before updating (so there is space) with backoff
-                    await withBackoff(async () => {
-                        return await sheets.spreadsheets.batchUpdate({
-                            spreadsheetId,
-                            resource: {
-                                requests: [
-                                    {
-                                        insertDimension: {
-                                            range: {
-                                                sheetId: DrppSheetId,
-                                                dimension: "ROWS",
-                                                startIndex: existingStartRow + existingRowCount - 1,
-                                                endIndex: existingStartRow + newRowCount - 1
-                                            },
-                                            inheritFromBefore: false
-                                        }
-                                    }
-                                ]
-                            }
-                        });
-                    });
-                } else if (newRowCount < existingRowCount) {
-                    // DELETE excess rows with backoff
-                    await withBackoff(async () => {
-                        return await sheets.spreadsheets.batchUpdate({
-                            spreadsheetId,
-                            resource: {
-                                requests: [
-                                    {
-                                        deleteDimension: {
-                                            range: {
-                                                sheetId: DrppSheetId,
-                                                dimension: "ROWS",
-                                                startIndex: existingStartRow + newRowCount - 1,
-                                                endIndex: existingStartRow + existingRowCount - 1
-                                            }
-                                        }
-                                    }
-                                ]
-                            }
-                        });
-                    });
+            if (newRowCount > 0) {
+                const firstRow = existingStartRow ?? monitoringRows.length + 1;
+                if (!existingStartRow || newRowCount !== existingRowCount) {
+                    const range = `Monitoring DRPP!B${firstRow}:${DRPP_ADMIN_COLUMN}${firstRow + newRowCount - 1}`;
+                    await writeRange(sheets, spreadsheetId, range, rowsToWrite, "RAW");
+                } else {
+                    const writes = changedDrppRows(monitoringRows, firstRow, rowsToWrite, DRPP_ADMIN_COLUMN);
+                    if (writes.length) await writeRanges(sheets, spreadsheetId, writes, "RAW");
                 }
-
-                // Nothing is left to write once every row has been deleted above
-                if (newRowCount > 0) {
-                    const targetRange = `Monitoring DRPP!B${existingStartRow}:${DRPP_ADMIN_COLUMN}${existingStartRow + newRowCount - 1}`;
-                    await writeRange(sheets, spreadsheetId, targetRange, rowsToWrite, "RAW");
-                }
-
-            } else if (newRowCount > 0) {
-                // If trans_id doesn't exist, append new rows with backoff
-                const lastFilledRow = monitoringRows.length + 1;
-                const targetRange = `Monitoring DRPP!B${lastFilledRow}:${DRPP_ADMIN_COLUMN}${lastFilledRow + newRowCount - 1}`;
-                await writeRange(sheets, spreadsheetId, targetRange, rowsToWrite, "RAW");
             }
         }
 
@@ -6906,10 +6832,6 @@ const STATUS_REALISASI_VERIF = new Set([
 const masukRealisasi = (alur, status) => alur === "gup"
     ? normalizeSatker(status) === STATUS_REALISASI
     : alur === "verif" && STATUS_REALISASI_VERIF.has(normalizeSatker(status).replace(/\s+/g, " "));
-// Two-argument advisory lock, a separate key space from the one-argument lock the revisi
-// activation takes, so a rebuild and an activation of the same year never queue behind
-// each other.
-const REALISASI_LOCK = 6006;
 const MAK_KOLOM = 1;        // column C on both table sheets, both reads starting at B
 const TANGGAL_SP2D_KOLOM = 17; // column R on both antrian sheets
 
@@ -7024,62 +6946,49 @@ async function hitungBelanja(spreadsheetId) {
     return { baris: semua, barisSumber: semua.length + dilewati, dilewati, peringatan };
 }
 
-// Full replace, never a diff: a deleted pengajuan's block simply vanishes from the sheet,
-// and an incremental update would leave orphan rows overstating spending forever.
-async function segarkanRealisasi(tahun, spreadsheetId) {
-    const mulai = Date.now();
-    const { baris, barisSumber, dilewati, peringatan } = await hitungBelanja(spreadsheetId);
-    const durasi = Date.now() - mulai;
+async function segarkanRealisasi(tahun, paksa) {
+    await kunciRealisasiTahun(sql, tahun, async trx => {
+        // Another instance may have refreshed this year while we waited for the lock.
+        if (!paksa && realisasiSegar(await bacaSinkronRealisasi(tahun, trx))) return;
 
-    await sql.begin(async trx => {
-        await trx`SELECT pg_advisory_xact_lock(${REALISASI_LOCK}, ${tahun})`;
-        await trx`DELETE FROM anggaran_realisasi_baris WHERE tahun = ${tahun}`;
-        for (let i = 0; i < baris.length; i += 1000) {
-            const potong = baris.slice(i, i + 1000).map(row => ({
-                tahun,
-                trans_id: row.transId,
-                alur: row.alur,
-                unit_kerja_kunci: row.unitKerjaKunci,
-                nama: row.nama,
-                nomor_spp: row.nomorSpp,
-                nomor_spm: row.nomorSpm, jenis_pengajuan: row.jenis,
-                status_pengajuan: row.status, sumber_ambigu: row.sumberAmbigu,
-                tanggal: row.tanggal,
-                tanggal_pengakuan: row.tanggalPengakuan,
-                kode_mak: row.kodeMak,
-                kode_akun: row.kodeAkun,
-                nominal: row.nominal,
-                // Legacy storage name: now the flow-specific realization eligibility flag.
-                sudah_sp2d: row.diakuiRealisasi,
-            }));
-            await trx`INSERT INTO anggaran_realisasi_baris ${trx(potong,
-                "tahun", "trans_id", "alur", "unit_kerja_kunci", "nama", "nomor_spp",
-                "tanggal", "kode_mak", "kode_akun", "nominal", "sudah_sp2d",
-                "nomor_spm", "jenis_pengajuan", "status_pengajuan", "sumber_ambigu",
-                "tanggal_pengakuan")}`;
-        }
+        const mulai = Date.now();
+        const spreadsheetId = getSpreadsheetIdForYear(tahun, "AJUAN");
+        const { baris, barisSumber, dilewati, peringatan } = await hitungBelanja(spreadsheetId);
+        const durasi = Date.now() - mulai;
+        await sinkronkanBarisRealisasi(trx, tahun, baris.map(row => ({
+            tahun,
+            trans_id: row.transId,
+            alur: row.alur,
+            unit_kerja_kunci: row.unitKerjaKunci,
+            nama: row.nama,
+            nomor_spp: row.nomorSpp,
+            nomor_spm: row.nomorSpm, jenis_pengajuan: row.jenis,
+            status_pengajuan: row.status, sumber_ambigu: row.sumberAmbigu,
+            tanggal: row.tanggal,
+            tanggal_pengakuan: row.tanggalPengakuan,
+            kode_mak: row.kodeMak,
+            kode_akun: row.kodeAkun,
+            nominal: row.nominal,
+            // Legacy storage name: now the flow-specific realization eligibility flag.
+            sudah_sp2d: row.diakuiRealisasi,
+        })));
         await trx`
             INSERT INTO anggaran_realisasi_sinkron (tahun, disegarkan_pada, baris_sumber, dilewati, durasi_ms, detail_versi, detail_peringatan)
-            VALUES (${tahun}, NOW(), ${barisSumber}, ${dilewati}, ${durasi}, ${SPM_DETAIL_VERSION}, ${trx.json(peringatan)}::jsonb)
-            ON CONFLICT (tahun) DO UPDATE SET disegarkan_pada = NOW(),
-                baris_sumber = ${barisSumber}, dilewati = ${dilewati}, durasi_ms = ${durasi},
-                detail_versi = ${SPM_DETAIL_VERSION}, detail_peringatan = ${trx.json(peringatan)}::jsonb`;
+            VALUES (${tahun}, statement_timestamp(), ${barisSumber}, ${dilewati}, ${durasi}, ${SPM_DETAIL_VERSION}, ${trx.json(peringatan)}::jsonb)
+            ON CONFLICT (tahun) DO UPDATE SET disegarkan_pada = EXCLUDED.disegarkan_pada,
+                baris_sumber = EXCLUDED.baris_sumber, dilewati = EXCLUDED.dilewati, durasi_ms = EXCLUDED.durasi_ms,
+                detail_versi = EXCLUDED.detail_versi, detail_peringatan = EXCLUDED.detail_peringatan`;
     });
 }
 
 // De-duplicates concurrent rebuilds the way trackHasilVerif does: several readers arriving
 // on a stale year would otherwise each pay for the same Sheets read.
 const realisasiBerjalan = new Map();
-// Reclassify once per server process so pre-deployment snapshots cannot retain old rules.
-const realisasiTerklasifikasi = new Set();
-function segarkanSekali(tahun, spreadsheetId) {
-    const kunci = `${tahun}|${spreadsheetId}`;
+function segarkanSekali(tahun, paksa = false) {
+    const kunci = `${tahun}|${paksa}`;
     let janji = realisasiBerjalan.get(kunci);
     if (!janji) {
-        janji = segarkanRealisasi(tahun, spreadsheetId).then(result => {
-            realisasiTerklasifikasi.add(kunci);
-            return result;
-        }).finally(() => realisasiBerjalan.delete(kunci));
+        janji = segarkanRealisasi(tahun, paksa).finally(() => realisasiBerjalan.delete(kunci));
         realisasiBerjalan.set(kunci, janji);
     }
     return janji;
@@ -7335,15 +7244,18 @@ async function bacaSinkronRealisasi(tahun, db = sql) {
 
 // Correctness rests on this, not on invalidation: status alone is written from three
 // separate routes, and a list that long rots the first time a fourth is added.
-const realisasiUsang = (sinkron) =>
-    !sinkron?.disegarkan_pada || Date.now() - new Date(sinkron.disegarkan_pada).getTime() > REALISASI_TTL_MS;
+const realisasiSegar = (sinkron) =>
+    sinkron?.detail_versi === SPM_DETAIL_VERSION && sinkron.disegarkan_pada
+    && Date.now() - new Date(sinkron.disegarkan_pada).getTime() <= REALISASI_TTL_MS;
 
 // Marks the year for a rebuild on the next read. A convenience so a bendahara sees their
 // own submission at once, never the mechanism that keeps the numbers right.
 async function tandaiRealisasiUsang(tahun) {
     if (!tahun) return;
     try {
-        await sql`UPDATE anggaran_realisasi_sinkron SET disegarkan_pada = NULL WHERE tahun = ${tahun}`;
+        await kunciRealisasiTahun(sql, tahun, async trx => {
+            await trx`UPDATE anggaran_realisasi_sinkron SET disegarkan_pada = NULL WHERE tahun = ${tahun}`;
+        });
     } catch (error) {
         if (error.code !== UNDEFINED_TABLE) console.error("Gagal menandai realisasi usang:", error);
     }
@@ -7556,8 +7468,8 @@ registerAnggaranPeriod(app, {sql, yearOf: anggaranTahun, today: () => getFormatt
     refresh: async req => {
         const tahun = anggaranTahun(req);
         const sync = await bacaSinkronRealisasi(tahun);
-        if (sync?.detail_versi !== SPM_DETAIL_VERSION || realisasiUsang(sync))
-            await segarkanSekali(tahun, getSpreadsheetId(req, 'AJUAN'));
+        if (!realisasiSegar(sync))
+            await segarkanSekali(tahun);
     }});
 
 app.get("/anggaran", async (req, res) => {
@@ -7581,10 +7493,8 @@ app.get("/anggaran", async (req, res) => {
         let override = null;
         try {
             sinkron = await bacaSinkronRealisasi(tahun);
-            const spreadsheetId = getSpreadsheetId(req, "AJUAN");
-            if (sinkron?.detail_versi !== SPM_DETAIL_VERSION
-                || !realisasiTerklasifikasi.has(`${tahun}|${spreadsheetId}`) || realisasiUsang(sinkron)) {
-                await segarkanSekali(tahun, spreadsheetId);
+            if (!realisasiSegar(sinkron)) {
+                await segarkanSekali(tahun);
                 sinkron = await bacaSinkronRealisasi(tahun);
             }
             override = await bacaOverrideRealisasi(tahun);
@@ -7840,7 +7750,7 @@ app.post("/anggaran/realisasi/segarkan", async (req, res) => {
     try {
         const tahun = anggaranTahun(req);
         if (!tahun) return res.status(400).json({ message: "Tahun tidak valid." });
-        await segarkanSekali(tahun, getSpreadsheetId(req, "AJUAN"));
+        await segarkanSekali(tahun, true);
         const sinkron = await bacaSinkronRealisasi(tahun);
         return res.status(200).json({
             tahun,
@@ -8750,7 +8660,7 @@ async function pembayaranBpLinks(req, res, nomorSpm, current = {}) {
     for (const key of incoming) {
         const file = req.files[key][0];
         const nama = pembayaranBpFileName(key, nomorSpm);
-        links[key] = { nama, url: await uploadToDriveFolder(file, driveFolderIdPembayaranBp, nama) };
+        links[key] = { nama, url: await replaceDriveAttachment(file, driveFolderIdPembayaranBp, links[key].url, nama) };
     }
     return links;
 }
@@ -9496,50 +9406,57 @@ app.patch("/bendahara/pembayaran-bp/rek-koran", handleRekKoranUpload, async (req
         }
         if (!await requireGajiDriveReady(res, "Token Rekening Koran")) return;
 
-        const snapshot = await withBackoff(() => sheets.spreadsheets.get({
-            spreadsheetId,
-            includeGridData: true,
-            ranges: [`'${REK_KORAN_SHEET}'!C${rowNumber}:Q${rowNumber}`],
-            fields: "sheets(merges,data(rowData(values(formattedValue,hyperlink))))",
-        }));
-        const sheet = snapshot.data.sheets?.[0];
-        const target = rekKoranToRow(sheet?.data?.[0]?.rowData?.[0]?.values, rowNumber, sheet?.merges);
+        const saved = await queuePembayaranBpFinance(spreadsheetId, async () => {
+            const snapshot = await withBackoff(() => sheets.spreadsheets.get({
+                spreadsheetId,
+                includeGridData: true,
+                ranges: [`'${REK_KORAN_SHEET}'!C${rowNumber}:Q${rowNumber}`],
+                fields: "sheets(merges,data(rowData(values(formattedValue,hyperlink))))",
+            }));
+            const sheet = snapshot.data.sheets?.[0];
+            const target = rekKoranToRow(sheet?.data?.[0]?.rowData?.[0]?.values, rowNumber, sheet?.merges);
 
-        if (!target.satker) return res.status(404).json({ message: "Baris tidak ditemukan, muat ulang halaman." });
-        // Rows are addressed by position, so a row inserted above would move the target
-        if (normalizeSatker(target.satker) !== normalizeSatker(req.body.expectedSatker)
-            || normalizeSatker(target.namaRekening) !== normalizeSatker(req.body.expectedNamaRekening)) {
-            return res.status(409).json({ message: "Data sudah berubah, muat ulang halaman." });
-        }
-        if (!target.berkas[month].bisaUnggah) {
-            return res.status(409).json({ message: "Sel ini digabung dengan baris di atasnya." });
-        }
+            if (!target.satker) return { status: 404, message: "Baris tidak ditemukan, muat ulang halaman." };
+            // Rows are addressed by position, so a row inserted above would move the target
+            if (normalizeSatker(target.satker) !== normalizeSatker(req.body.expectedSatker)
+                || normalizeSatker(target.namaRekening) !== normalizeSatker(req.body.expectedNamaRekening)) {
+                return { status: 409, message: "Data sudah berubah, muat ulang halaman." };
+            }
+            if (!target.berkas[month].bisaUnggah) {
+                return { status: 409, message: "Sel ini digabung dengan baris di atasnya." };
+            }
 
-        const nama = rekKoranFileName(target.namaRekening, month, getRequestYear(req));
-        const url = await uploadToDriveFolder(req.file, driveFolderIdRekKoran, nama);
+            const nama = rekKoranFileName(target.namaRekening, month, getRequestYear(req));
+            const oldUrl = target.berkas[month].url;
+            const url = await replaceDriveAttachment(req.file, driveFolderIdRekKoran, oldUrl, nama);
 
-        const sheetId = await pembayaranBpSheetId(spreadsheetId, REK_KORAN_SHEET);
-        const columnIndex = rekKoranMonthColumn(month);
-        await withBackoff(() => sheets.spreadsheets.batchUpdate({
-            spreadsheetId,
-            requestBody: { requests: [{ updateCells: {
-                range: { sheetId, startRowIndex: rowNumber - 1, endRowIndex: rowNumber,
-                    startColumnIndex: columnIndex, endColumnIndex: columnIndex + 1 },
-                rows: [{ values: [{
-                    userEnteredValue: { stringValue: nama },
-                    textFormatRuns: [{ startIndex: 0, format: { link: { uri: url } } }],
-                }] }],
-                fields: "userEnteredValue,textFormatRuns",
-            }}] },
-        }));
+            const sheetId = await pembayaranBpSheetId(spreadsheetId, REK_KORAN_SHEET);
+            const columnIndex = rekKoranMonthColumn(month);
+            await withBackoff(() => sheets.spreadsheets.batchUpdate({
+                spreadsheetId,
+                requestBody: { requests: [{ updateCells: {
+                    range: { sheetId, startRowIndex: rowNumber - 1, endRowIndex: rowNumber,
+                        startColumnIndex: columnIndex, endColumnIndex: columnIndex + 1 },
+                    rows: [{ values: [{
+                        userEnteredValue: { stringValue: nama },
+                        textFormatRuns: [{ startIndex: 0, format: { link: { uri: url } } }],
+                    }] }],
+                    fields: "userEnteredValue,textFormatRuns",
+                }}] },
+            }));
 
-        pembayaranBpCache.delete(`rek-koran|${spreadsheetId}`);
-        // Best effort: the cell already points at the new berkas, so a leftover old file
-        // must not turn a successful upload into an error
-        await deleteOwnedDriveFiles([target.berkas[month].url], driveFolderIdRekKoran)
-            .catch(error => console.error("Gagal menghapus berkas Rekening Koran lama:", error?.message || error));
+            pembayaranBpCache.delete(`rek-koran|${spreadsheetId}`);
+            // Best effort: the cell already points at the new berkas, so a leftover old file
+            // must not turn a successful upload into an error
+            if (oldUrl !== url) {
+                await deleteOwnedDriveFiles([oldUrl], driveFolderIdRekKoran)
+                    .catch(error => console.error("Gagal menghapus berkas Rekening Koran lama:", error?.message || error));
+            }
 
-        return res.status(200).json({ message: `${nama} berhasil diunggah.`, berkas: { nama, url } });
+            return { nama, url };
+        });
+        if (saved.status) return res.status(saved.status).json({ message: saved.message });
+        return res.status(200).json({ message: `${saved.nama} berhasil diunggah.`, berkas: saved });
     } catch (error) {
         console.error("Error in PATCH /bendahara/pembayaran-bp/rek-koran:", error);
         return res.status(500).json({ message: "Gagal mengunggah berkas Rekening Koran." });

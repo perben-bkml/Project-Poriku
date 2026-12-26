@@ -589,6 +589,40 @@
     }
 }
 
+.sakti-conflict {
+    padding: 12px 16px;
+    border: 1px solid var(--theme-border, #E1E7EF);
+    border-inline-start: 3px solid var(--theme-ink-b85c00, #B85C00);
+    border-radius: 10px;
+    background: var(--theme-surface-raised, #F1F5FB);
+}
+
+.sakti-conflict .MuiTable-root {
+    table-layout: fixed;
+}
+
+.sakti-conflict .MuiTableCell-root {
+    overflow-wrap: anywhere;
+}
+
+.sakti-conflict .MuiRadioGroup-root {
+    flex-wrap: wrap;
+    padding-inline-start: 8px;
+}
+
+.sakti-findings .MuiTableCell-root:first-child {
+    width: auto;
+}
+
+.sakti-number {
+    font-variant-numeric: tabular-nums;
+}
+
+.sakti-findings .MuiTableCell-root:first-child,
+.sakti-findings .MuiTableCell-root:nth-child(3) {
+    white-space: nowrap;
+}
+
 /* Daftar-Pengajuan tab strip. Sits inside .bg-card rather than beside it, so only the
    container differs from Kelola-Pengajuan's - the buttons reuse .kelola-tab. */
 .dp-tabs {

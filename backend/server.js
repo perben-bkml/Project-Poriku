@@ -18,8 +18,8 @@ import { createHash, randomInt } from 'node:crypto';
 import {AKSI_BP_LOG_SHEET, AKSI_BP_LOG_HEAD, aksiBpError, aksiBpSource,
     aksiLegacyGroups, parseAksiBpLog, planAksiBp, aksiBpLogRequests, aksiBpMoveLog} from './lib/aksiPembayaranBp.js';
 import { pjkSpmFromSpp, missingPjkSpmWrites } from './lib/pjkSpm.js';
-import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppKey,
-    saktiPaymentDate, saktiSpmKey, saktiSpmKeys } from './lib/saktiDrpp.js';
+import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppDocument, saktiDrppKey,
+    indexSaktiPayments, saktiNumberComparison, saktiPaymentDate, saktiSpmKey, saktiSpmKeys } from './lib/saktiDrpp.js';
 import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetailQuery,
     bacaRincianSpm, spmDetailError} from './lib/anggaranSpm.js';
 import {registerAnggaranPeriod, periodDate} from './lib/anggaranPeriod.js';
@@ -8895,13 +8895,13 @@ const saktiSpmsEqual = (left, right) => left.join(",") === right.join(",");
 
 async function readSaktiPayments(req) {
     const bpId = getSpreadsheetId(req, "PEMBAYARAN_BP");
-    if (!bpId) return [];
+    if (!bpId) return new Map();
     const response = await readRange(sheets, bpId,
         `'${pembayaranBpSheetName(req)}'!C${PEMBAYARAN_BP_FIRST_ROW}:G`);
-    return (response.data.values || []).flatMap(([date, spm, , , unit]) => {
+    return indexSaktiPayments((response.data.values || []).flatMap(([date, spm, , , unit]) => {
         const key = saktiSpmKey(spm);
         return key ? [{ spm: key, unit: normalizeSatker(unit), date: periodDate(toIsoDate(date)) }] : [];
-    });
+    }));
 }
 
 function saktiAjuanDate(row, mirrorRow, link, spms, payments) {
@@ -8914,13 +8914,16 @@ function saktiAjuanDate(row, mirrorRow, link, spms, payments) {
     return result;
 }
 
-function saktiDateWrites(writes, row, rowNumber, mirror, mirrorRows, date) {
-    if (date && saktiStoredDate(row[17]) !== date) {
-        writes.push(saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.tanggalSp2dColumn, rowNumber, date));
-    }
-    if (date && mirror && saktiStoredDate(mirrorRows[mirror.row - 1]?.[17]) !== date) {
-        writes.push(saktiValue(SAKTI_MIRROR, AJUAN_FLOWS.verif.pjk.tanggalSp2d, mirror.row, date));
-    }
+function saktiDateWrites(writes, row, rowNumber, mirror, mirrorRows, date, ownedDate) {
+    if (date === undefined) return;
+    const update = (sheet, column, index, value) => {
+        const stored = saktiStoredDate(value);
+        if (stored !== date && (ownedDate === undefined || stored === ownedDate)) {
+            writes.push(saktiValue(sheet, column, index, date));
+        }
+    };
+    update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.tanggalSp2dColumn, rowNumber, row[17]);
+    if (mirror) update(SAKTI_MIRROR, AJUAN_FLOWS.verif.pjk.tanggalSp2d, mirror.row, mirrorRows[mirror.row - 1]?.[17]);
 }
 
 async function planSaktiImport(req, source) {
@@ -8928,10 +8931,8 @@ async function planSaktiImport(req, source) {
     const spreadsheetId = getSpreadsheetId(req, "AJUAN");
     const results = parseSaktiDrpp(source, year);
     if (!results.length || results.length > 200) throw aksiBpError("Tempel 1 sampai 200 baris DRPP dari SAKTI.");
-    const [{ data: { valueRanges } }, payments] = await Promise.all([
-        readRanges(sheets, spreadsheetId, [SAKTI_ANTRIAN, SAKTI_MIRROR, "'Monitoring DRPP'!B2:G"]),
-        readSaktiPayments(req),
-    ]);
+    const { data: { valueRanges } } = await readRanges(sheets, spreadsheetId,
+        [SAKTI_ANTRIAN, SAKTI_MIRROR, "'Monitoring DRPP'!B2:G"]);
     const [antrian, mirrorRows, monitoring] = valueRanges.map(range => range.values || []);
     const ajuanById = new Map();
     for (const [index, row] of antrian.entries()) {
@@ -8945,7 +8946,7 @@ async function planSaktiImport(req, source) {
         const id = trimmed(row[0]);
         if (!id || !trimmed(row[3])) continue;
         const key = saktiDrppKey(row[3], year);
-        const detail = { row, id, key, number: index + 2 };
+        const detail = { row, id, key, document: saktiDrppDocument(row[3]), number: index + 2 };
         if (!monitoringByAjuan.has(id)) monitoringByAjuan.set(id, []);
         monitoringByAjuan.get(id).push(detail);
         if (!key) continue;
@@ -8956,17 +8957,21 @@ async function planSaktiImport(req, source) {
     const matchedByAjuan = new Map();
     for (const result of results) {
         if (result.issue) continue;
-        const [match, duplicate] = monitoringByDrpp.get(result.key) || [];
+        const document = saktiDrppDocument(result.drpp);
+        const [match, duplicate] = (monitoringByDrpp.get(result.key) || [])
+            .filter(detail => !detail.document || detail.document === document);
         const ajuan = ajuanById.get(match?.id);
         if (!match) result.issue = "DRPP belum ditemukan di Monitoring DRPP.";
         else if (duplicate || !ajuan) result.issue = "DRPP atau nomor antrian ditemukan lebih dari sekali atau tidak lengkap.";
+        else if (trimmed(ajuan.row[8]).split(",").some(value => {
+            const storedDocument = saktiDrppDocument(value);
+            return storedDocument && saktiDrppKey(value, year) === result.key && storedDocument !== document;
+        })) result.issue = "Nomor lengkap DRPP di pengajuan berbeda dengan data SAKTI.";
         else if (!["gup", "ptup"].includes(trimmed(ajuan.row[3]).toLowerCase())
             || normalizeSatker(ajuan.row[11]) !== normalizeSatker(match.row[2])) {
             result.issue = "Jenis pengajuan atau Unit Kerja tidak sesuai dengan Monitoring DRPP.";
         } else if (saktiAmount(match.row[5]) !== result.amount) {
             result.issue = "Jumlah SAKTI berbeda dengan Nominal DRPP di Poriku.";
-        } else if (filled(match.row[4]) && saktiSpmKey(match.row[4]) !== saktiSpmKey(result.spp)) {
-            result.issue = "Nomor SPP sudah terisi dengan nomor berbeda.";
         } else {
             result.ajuan = match.id;
             if (!matchedByAjuan.has(match.id)) matchedByAjuan.set(match.id, new Map());
@@ -8974,68 +8979,104 @@ async function planSaktiImport(req, source) {
         }
     }
 
-    const writes = [];
-    for (const [id, matches] of matchedByAjuan) {
+    const payments = matchedByAjuan.size ? await readSaktiPayments(req) : new Map();
+    const plans = [...matchedByAjuan].map(([id, matches]) => {
         const { row, number } = ajuanById.get(id);
-        const details = monitoringByAjuan.get(id);
-        const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row);
-        const [mirror] = mirrorMatches;
-        const link = readSaktiLink(row[saktiLinkIndex]);
-        const summaryDrpps = trimmed(row[8]).split(",").map(value => saktiDrppKey(value, year));
-        const proposedSpps = details.map(detail => matches.get(detail.number)?.spp || trimmed(detail.row[4]));
-        const spp = [...new Set(proposedSpps.filter(Boolean))].join(", ");
-        const spm = pjkSpmFromSpp(spp);
-        const summarySpms = saktiSpmKeys(spm);
-        const sourceKeys = [row[9], row[10], mirror?.canonical[9], mirror?.canonical[10]]
-            .filter(filled).map(saktiSpmKeys);
-        let issue;
-        if (mirrorMatches.length > 1) issue = "Pengajuan memiliki lebih dari satu pasangan di Verifikasi PJK.";
-        else if (filled(row[saktiLinkIndex]) && !link) issue = "Kolom tautan SAKTI sudah berisi data lain.";
-        else if (summaryDrpps.length !== details.length || new Set(summaryDrpps).size !== details.length
-            || details.some(detail => !detail.key || !summaryDrpps.includes(detail.key))) {
-            issue = "Daftar DRPP di pengajuan dan Monitoring DRPP berbeda.";
-        } else if (sourceKeys.some(keys => !keys.length || keys.some(key => !summarySpms.includes(key)))) {
-            issue = "Nomor SPP atau SPM yang tersimpan berbeda. Periksa Aksi Pengajuan.";
-        }
-        if (issue) {
-            for (const result of matches.values()) result.issue = issue;
-            continue;
-        }
+        return planSaktiAjuan({ id, row, number, matches, details: monitoringByAjuan.get(id),
+            year, mirrorRows, payments, adminName: req.viewer?.name });
+    });
+    const token = createHash("sha256").update(JSON.stringify({ year, spreadsheetId, results, plans })).digest("hex");
+    return { spreadsheetId, results, plans, token,
+        needsLinkColumn: !antrian.some(row => row.length > saktiLinkIndex) };
+}
 
-        const spms = proposedSpps.every(value => saktiSpmKey(value)) ? summarySpms : [];
-        const date = saktiAjuanDate(row, mirror && mirrorRows[mirror.row - 1], link, spms, payments);
-        const nextLink = writeSaktiLink(spms, date.date || link?.date || "");
-        const groupWrites = [];
-        const update = (sheet, column, index, previous, value) => {
-            if (trimmed(previous) !== value) groupWrites.push(saktiValue(sheet, column, index, value));
-        };
-        update(SAKTI_ANTRIAN, "J", number, row[9], spp);
-        update(SAKTI_ANTRIAN, "K", number, row[10], spm);
-        update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, row[saktiLinkIndex], nextLink);
-        saktiDateWrites(groupWrites, row, number, mirror, mirrorRows, date.date);
-        if (mirror) {
-            const { pjk } = AJUAN_FLOWS.verif;
-            update(SAKTI_MIRROR, pjk.spp, mirror.row, mirror.canonical[9], spp);
-            update(SAKTI_MIRROR, pjk.spm, mirror.row, mirror.canonical[10], spm);
-            update(SAKTI_MIRROR, pjk.majuSpm, mirror.row, mirrorRows[mirror.row - 1]?.[16], "yes");
-        }
-        for (const detail of details) {
-            const result = matches.get(detail.number);
-            if (result) update("'Monitoring DRPP'", "F", detail.number, detail.row[4], result.spp);
-        }
-        if (groupWrites.length && req.viewer?.name) {
-            update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.adminPengubahColumn, number, row[21], req.viewer.name);
-        }
-        writes.push(...groupWrites);
-        for (const result of matches.values()) {
-            result.date = date.date || "";
-            result.status = date.status;
-            result.reason = date.reason;
-            result.changed = Boolean(groupWrites.length);
-        }
+function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, payments, adminName }) {
+    const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row);
+    const [mirror] = mirrorMatches;
+    const mirrorRow = mirror && mirrorRows[mirror.row - 1];
+    const link = readSaktiLink(row[saktiLinkIndex]);
+    const summaryDrpps = trimmed(row[8]).split(",").map(value => saktiDrppKey(value, year));
+    const group = { id, name: trimmed(row[2]), unit: trimmed(row[11]),
+        current: { spp: trimmed(row[9]), spm: trimmed(row[10]) } };
+    let issue;
+    if (mirrorMatches.length > 1) issue = "Pengajuan memiliki lebih dari satu pasangan di Verifikasi PJK.";
+    else if (filled(row[saktiLinkIndex]) && !link) issue = "Kolom tautan SAKTI sudah berisi data lain.";
+    else if (summaryDrpps.length !== details.length || new Set(summaryDrpps).size !== details.length
+        || details.some(detail => !detail.key || !summaryDrpps.includes(detail.key))) {
+        issue = "Daftar DRPP di pengajuan dan Monitoring DRPP berbeda.";
     }
-    const token = createHash("sha256").update(JSON.stringify({ year, spreadsheetId, results, writes })).digest("hex");
-    return { spreadsheetId, results, writes, token };
+
+    const proposedSpps = details.map(detail => matches.get(detail.number)?.spp || trimmed(detail.row[4]));
+    const spp = [...new Set(proposedSpps.filter(Boolean).map(value => {
+        const key = saktiSpmKey(value);
+        return key ? `${key}T` : value;
+    }))].join(", ");
+    const spm = pjkSpmFromSpp(spp);
+    const summarySpms = saktiSpmKeys(spm);
+    group.proposed = { spp, spm };
+
+    // When a DRPP outside this upload has no usable SPP, an old summary number
+    // that cannot be assigned to any DRPP may belong to that omitted document.
+    const knownKeys = new Set([...summarySpms, ...details.map(detail => saktiSpmKey(detail.row[4]))]);
+    const incomplete = proposedSpps.some(value => !saktiSpmKey(value));
+    const storedSummaries = [row[9], row[10], mirror?.canonical[9], mirror?.canonical[10]].filter(filled);
+    if (!issue && incomplete && storedSummaries.some(value => {
+        const keys = saktiSpmKeys(value);
+        return !keys.length || keys.some(key => !knownKeys.has(key));
+    })) issue = "Sertakan DRPP lain dalam pengajuan ini sebelum mengganti nomor yang sudah tersimpan.";
+    if (!issue && !summarySpms.length) issue = "Periksa Nomor SPP pada DRPP lain dalam pengajuan ini.";
+    if (issue) return { group: { ...group, status: "blocked", issue }, writes: [] };
+
+    const writes = [];
+    const checks = [];
+    const update = (sheet, column, index, previous, value) => {
+        if (trimmed(previous) !== value) writes.push(saktiValue(sheet, column, index, value));
+    };
+    const compare = (label, field, sheet, column, index, previous, value) => {
+        const state = saktiNumberComparison(previous, value, field === "SPP" ? "T" : "A");
+        checks.push({ label, field, current: trimmed(previous), value, state });
+        if (state !== "equal") update(sheet, column, index, previous, value);
+        return state;
+    };
+    const mainSpp = compare("Pengajuan", "SPP", SAKTI_ANTRIAN, "J", number, row[9], spp);
+    const mainSpm = compare("Pengajuan", "SPM", SAKTI_ANTRIAN, "K", number, row[10], spm);
+    if (mirror) {
+        const { pjk } = AJUAN_FLOWS.verif;
+        compare("Verifikasi PJK", "SPP", SAKTI_MIRROR, pjk.spp, mirror.row, mirror.canonical[9], spp);
+        compare("Verifikasi PJK", "SPM", SAKTI_MIRROR, pjk.spm, mirror.row, mirror.canonical[10], spm);
+        update(SAKTI_MIRROR, pjk.majuSpm, mirror.row, mirrorRow[16], "yes");
+    }
+    for (const detail of details) {
+        const imported = matches.get(detail.number);
+        if (imported) compare(`DRPP ${trimmed(detail.row[3])}`, "SPP", "'Monitoring DRPP'", "F",
+            detail.number, detail.row[4], imported.spp);
+    }
+    const conflicts = checks.filter(check => check.state === "different");
+    const spms = incomplete ? [] : summarySpms;
+    const previousDate = saktiStoredDate(row[17]);
+    const mirrorDate = saktiStoredDate(mirrorRow?.[17]);
+    // A confirmed replacement of the SPM invalidates the date attached to the old numbers.
+    // Pure formatting changes and SPP-only corrections keep the existing date protection.
+    const changesPayment = mainSpm === "different" && !saktiSpmsEqual(saktiSpmKeys(row[10]), summarySpms);
+    const date = changesPayment
+        ? saktiPaymentDate(spms, normalizeSatker(aksiUnitKerja(row[11])), payments)
+        : saktiAjuanDate(row, mirrorRow, link, spms, payments);
+    const clearOwnedDate = link?.date && !saktiSpmsEqual(link.spms, spms) && !date.date && !changesPayment;
+    const targetDate = date.date ?? (changesPayment || clearOwnedDate ? "" : undefined);
+    const nextLink = writeSaktiLink(spms, targetDate ?? link?.date ?? "");
+    update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, row[saktiLinkIndex], nextLink);
+    saktiDateWrites(writes, row, number, mirror, mirrorRows, targetDate, clearOwnedDate ? link.date : undefined);
+    if (writes.length && adminName) {
+        update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.adminPengubahColumn, number, row[21], adminName);
+    }
+    group.status = conflicts.length ? "conflict" : mainSpp === "equal" && mainSpm === "equal" ? "correct" : "update";
+    group.numberStatus = { spp: mainSpp, spm: mainSpm };
+    group.conflicts = conflicts;
+    group.date = clearOwnedDate && previousDate !== link.date ? previousDate : targetDate ?? previousDate;
+    group.dateReason = date.reason;
+    group.resetsDate = changesPayment && Boolean(previousDate || mirrorDate);
+    group.changed = Boolean(writes.length);
+    return { group, writes, currentState: { checks, previousDate, mirrorDate, link } };
 }
 
 async function ensureSaktiLinkColumn(spreadsheetId) {
@@ -9056,21 +9097,41 @@ async function ensureSaktiLinkColumn(spreadsheetId) {
 
 app.post("/bendahara/kelola-ajuan/impor-sakti", async (req, res) => {
     try {
-        const { source, token } = req.body || {};
+        const { source, token, replace = [] } = req.body || {};
         if (typeof source !== "string" || !source.trim() || source.length > 50000) {
             throw aksiBpError("Tempel data DRPP dari SAKTI (maksimal 50.000 karakter).");
         }
+        if (!Array.isArray(replace) || replace.length > 200 || replace.some(id => typeof id !== "string")) {
+            throw aksiBpError("Pilihan penggantian SPP dan SPM tidak valid.");
+        }
         const run = async () => {
             const plan = await planSaktiImport(req, source);
-            if (token !== undefined) {
+            const saved = token !== undefined;
+            const groups = plan.plans.map(({ group }) => group);
+            let updated = 0;
+            if (saved) {
                 if (token !== plan.token) throw aksiBpError("Data berubah. Periksa pratinjau terbaru sebelum menyimpan.", 409);
-                if (plan.writes.length) {
-                    await ensureSaktiLinkColumn(plan.spreadsheetId);
-                    await writeRanges(sheets, plan.spreadsheetId, plan.writes);
+                const approved = new Set(replace);
+                if (replace.some(id => !groups.some(group => group.id === id && group.status === "conflict"))) {
+                    throw aksiBpError("Pilihan penggantian SPP dan SPM tidak sesuai dengan pratinjau.", 409);
+                }
+                const writes = [];
+                for (const { group, writes: pending } of plan.plans) {
+                    if (group.status === "conflict" && !approved.has(group.id)) {
+                        group.outcome = "kept";
+                    } else if (pending.length) {
+                        group.outcome = "saved";
+                        updated++;
+                        writes.push(...pending);
+                    }
+                }
+                if (writes.length) {
+                    if (plan.needsLinkColumn) await ensureSaktiLinkColumn(plan.spreadsheetId);
+                    await writeRanges(sheets, plan.spreadsheetId, writes);
                     forgetPjkDrppSheets(plan.spreadsheetId);
                 }
             }
-            return { rows: plan.results, token: plan.token, saved: token !== undefined };
+            return { rows: plan.results, groups, token: plan.token, saved, updated };
         };
         res.json(await (token === undefined ? run() : queueDrppWrite(req, run)));
     } catch (error) {
@@ -9080,15 +9141,15 @@ app.post("/bendahara/kelola-ajuan/impor-sakti", async (req, res) => {
 });
 
 // The Pembayaran BP save already holds the same lock used by the SAKTI import.
-async function syncSaktiDatesAfterPayment(req, nomorSpm) {
-    const key = saktiSpmKey(nomorSpm);
+async function syncSaktiDatesAfterPayment(req, ...nomorSpm) {
+    const keys = new Set(nomorSpm.map(saktiSpmKey).filter(Boolean));
     const spreadsheetId = getSpreadsheetId(req, "AJUAN");
-    if (!key || !spreadsheetId) return "";
+    if (!keys.size || !spreadsheetId) return "";
     try {
         const source = await readRange(sheets, spreadsheetId, SAKTI_ANTRIAN);
         const candidates = (source.data.values || []).flatMap((row, index) => {
             const link = readSaktiLink(row[saktiLinkIndex]);
-            return index >= 2 && filled(row[0]) && link?.spms.includes(key)
+            return index >= 2 && filled(row[0]) && link?.spms.some(spm => keys.has(spm))
                 && saktiSpmsEqual(link.spms, saktiSpmKeys(row[10])) ? [{ row, number: index + 1, link }] : [];
         });
         if (!candidates.length) return "";
@@ -9107,23 +9168,22 @@ async function syncSaktiDatesAfterPayment(req, nomorSpm) {
             }
             const [mirror] = mirrors;
             const result = saktiAjuanDate(row, mirror && mirrorRows[mirror.row - 1], link, link.spms, payments);
-            if (!result.date) {
-                needsReview ||= result.status === "review";
-                continue;
-            }
-            saktiDateWrites(writes, row, number, mirror, mirrorRows, result.date);
-            if (result.date !== link.date) {
-                writes.push(saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, writeSaktiLink(link.spms, result.date)));
+            needsReview ||= result.status === "review";
+            const clearDate = result.status === "waiting" && Boolean(link.date);
+            const date = result.date ?? (clearDate ? "" : undefined);
+            saktiDateWrites(writes, row, number, mirror, mirrorRows, date, clearDate ? link.date : undefined);
+            if (date !== undefined && date !== link.date) {
+                writes.push(saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, writeSaktiLink(link.spms, date)));
             }
         }
         if (writes.length) {
             await writeRanges(sheets, spreadsheetId, writes);
             forgetPjkDrppSheets(spreadsheetId);
         }
-        return needsReview ? " Periksa kecocokan Tanggal SP2D di Impor dari SAKTI." : "";
+        return needsReview ? " Periksa kecocokan Tanggal SP2D di Sinkron dari SAKTI." : "";
     } catch (error) {
         console.error("Sinkronisasi Tanggal SP2D SAKTI:", error);
-        return " Sinkronisasi Tanggal SP2D gagal. Periksa kembali di Impor dari SAKTI.";
+        return " Sinkronisasi Tanggal SP2D gagal. Periksa kembali di Sinkron dari SAKTI.";
     }
 }
 
@@ -9674,7 +9734,7 @@ app.delete("/bendahara/pembayaran-bp", async (req, res) => {
             await sheets.spreadsheets.batchUpdate({spreadsheetId,requestBody:{requests:[
                 ...reset,{deleteDimension:{range:{sheetId:snapshot.sheetId,dimension:'ROWS',startIndex:rowNumber-1,endIndex:rowNumber}}},
             ]}});
-            return current;
+            return { ...current, warning: await syncSaktiDatesAfterPayment(req, current.nomorSpm) };
         });
         if (!target) return;
 
@@ -9684,7 +9744,7 @@ app.delete("/bendahara/pembayaran-bp", async (req, res) => {
         await deleteOwnedDriveFiles([target.links.buktiBayar.url, target.links.buktiBayarDepositPajak.url],
             driveFolderIdPembayaranBp);
 
-        return res.status(200).json({ message: "Data berhasil dihapus." });
+        return res.status(200).json({ message: "Data berhasil dihapus." + target.warning });
     } catch (error) {
         if (error.statusCode) return res.status(error.statusCode).json({message:error.message});
         console.error("Error in DELETE /bendahara/pembayaran-bp:", error);
@@ -9722,7 +9782,7 @@ app.patch("/bendahara/pembayaran-bp", handlePembayaranBpUpload, async (req, res)
             await withBackoff(()=>sheets.spreadsheets.batchUpdate({spreadsheetId,requestBody:{requests:[
                 ...pembayaranBpWriteRequests(sheetId,rowNumber,PEMBAYARAN_BP_RUNS_EDIT,built.cells),...move,
             ]}}));
-            return { warning: await syncSaktiDatesAfterPayment(req, paddedNomorSpm(built)) };
+            return { warning: await syncSaktiDatesAfterPayment(req, target.nomorSpm, paddedNomorSpm(built)) };
         });
         if (!saved) return;
         forgetPembayaranBpRows(spreadsheetId, sheetName);

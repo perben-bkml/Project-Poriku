@@ -13,6 +13,24 @@ export function saktiSpmKeys(value) {
     return keys.every(Boolean) ? [...new Set(keys)].sort() : [];
 }
 
+export function saktiNumberComparison(current, proposed, suffix) {
+    const previous = text(current);
+    const keys = saktiSpmKeys(previous);
+    const next = saktiSpmKeys(proposed);
+    const correctSuffix = previous.split(/[,&]/).every(part => {
+        const ending = text(part).match(/[AT]$/i)?.[0];
+        return !ending || ending.toUpperCase() === suffix;
+    });
+    if (!previous) return "missing";
+    if (!correctSuffix || !keys.length || keys.some(key => !next.includes(key))) return "different";
+    return keys.length === next.length ? "equal" : "partial";
+}
+
+export function saktiDrppDocument(value) {
+    const match = text(value).match(/^(\d{1,5})\s*\/\s*DRPP\s*\/\s*(\d+)\s*\/\s*(\d{4})$/i);
+    return match ? `${match[1].padStart(5, "0")}/DRPP/${match[2]}/${match[3]}` : "";
+}
+
 export function saktiDrppKey(value, year) {
     const match = text(value).match(/^(\d{1,5})(?:\s*\/\s*DRPP\s*\/\s*\d+\s*\/\s*(\d{4}))?$/i);
     return match && (!match[2] || match[2] === String(year)) && Number(match[1])
@@ -49,7 +67,8 @@ export function parseSaktiDrpp(textTable, year) {
         if (row.issue) continue;
         const previous = byKey.get(row.key);
         if (!previous) byKey.set(row.key, row);
-        else if (previous.drpp === row.drpp && previous.spp === row.spp && previous.amount === row.amount) {
+        else if (saktiDrppDocument(previous.drpp) === saktiDrppDocument(row.drpp)
+            && previous.spp === row.spp && previous.amount === row.amount) {
             row.issue = "Baris duplikat di sumber.";
         } else {
             previous.issue = row.issue = "Nomor DRPP berulang dengan rincian berbeda.";
@@ -59,10 +78,12 @@ export function parseSaktiDrpp(textTable, year) {
 }
 
 export function readSaktiLink(value) {
-    if (!text(value).startsWith(markerPrefix)) return null;
+    const raw = text(value);
+    if (!raw.startsWith(markerPrefix)) return null;
     try {
-        const link = JSON.parse(value.slice(markerPrefix.length));
-        return Array.isArray(link?.spms) && typeof link.date === "string" ? link : null;
+        const link = JSON.parse(raw.slice(markerPrefix.length));
+        return Array.isArray(link?.spms) && link.spms.every(spm => typeof spm === "string" && saktiSpmKey(spm) === spm)
+            && typeof link.date === "string" && (!link.date || /^\d{4}-\d{2}-\d{2}$/.test(link.date)) ? link : null;
     } catch {
         return null;
     }
@@ -70,10 +91,22 @@ export function readSaktiLink(value) {
 
 export const writeSaktiLink = (spms, date) => markerPrefix + JSON.stringify({ spms, date });
 
+const paymentKey = (spm, unit) => JSON.stringify([spm, unit]);
+
+export function indexSaktiPayments(payments) {
+    const index = new Map();
+    for (const payment of payments) {
+        const key = paymentKey(payment.spm, payment.unit);
+        if (!index.has(key)) index.set(key, []);
+        index.get(key).push(payment);
+    }
+    return index;
+}
+
 export function saktiPaymentDate(spms, unit, payments) {
     if (!spms.length) return { status: "review", reason: "Nomor SPM belum lengkap." };
     if (!unit) return { status: "review", reason: "Unit Kerja belum dipetakan ke Pembayaran BP." };
-    const matches = spms.map(spm => payments.filter(payment => payment.spm === spm && payment.unit === unit));
+    const matches = spms.map(spm => payments.get(paymentKey(spm, unit)) || []);
     if (matches.some(rows => rows.length > 1)) {
         return { status: "review", reason: "Ada lebih dari satu pembayaran untuk SPM dan Unit Kerja yang sama." };
     }

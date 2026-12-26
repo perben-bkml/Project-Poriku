@@ -27,39 +27,16 @@ import { kunciRealisasiTahun, REALISASI_LOCK, simpanSinkronRealisasi, sinkronkan
 import { driveAttachmentMatches, hasAttachmentCellValue } from './lib/driveAttachment.js';
 import { changedDrppCells } from './lib/drppRows.js';
 import { sheetsTransportOptions, withBackoff } from './lib/sheetsBackoff.js';
+import { cachedRequest } from './lib/requestCache.js';
+import { appendNumberedSheetRows, renumberSheetRows } from './lib/sheetRowNumbers.js';
+import { indexKkpCodeNumbers, nextKkpCode } from './lib/kkpCodes.js';
+import { getFormattedDate } from './lib/jakartaDate.js';
 
 
 // Initialize tools
 const app = express();
 app.set('trust proxy', 1);
 const upload = multer({ storage: multer.memoryStorage() });
-const getFormattedDate = () => {
-    const date = new Date(new Date().toLocaleString("en-US", {timeZone: "Asia/Jakarta"}));
-    // Get date in yyyy-mm-dd
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0'); // Months are zero-based
-    const previousMonth = new Date(year, date.getMonth() - 1, 1);
-    const day = String(date.getDate()).padStart(2, '0');
-    const fullDateFormat = `${year}-${month}-${day}`;
-    // Get time in hh:mm:ss
-    const hours = String(date.getHours()).padStart(2, '0');
-    const minutes = String(date.getMinutes()).padStart(2, '0');
-    const seconds = String(date.getSeconds()).padStart(2, '0');
-    const fullDateTimeFormat = `${fullDateFormat} ${hours}:${minutes}:${seconds}`;
-    // Date in yyyy-mm
-    const MonthDateFormat = `${year}-${month}`;
-    // Previous Month
-    const PrevMonthDate = `${previousMonth.getFullYear()}-${String(previousMonth.getMonth() + 1).padStart(2, '0')}`;
-    // Timestamp for Verifikasi
-    const fullDateTimeVerifFormat = `${day}/${month}/${year} ${hours}:${minutes}:${seconds}`
-    return {
-        fullDateFormat,
-    fullDateTimeFormat,
-        fullDateTimeVerifFormat,
-        MonthDateFormat,
-        PrevMonthDate,
-    }
-}
 
 // REFACTOR: string helpers that were redefined inline in several routes
 const trimmed = (value) => String(value ?? "").trim();
@@ -437,18 +414,19 @@ async function writeNotifications(spreadsheetId, entries) {
 
     // Sheets trims trailing empty rows but returns interior ones as [], so `length` is the offset
     // of the last populated row - an interior gap cannot shift it.
+    const blocks = new Map(found.map(target => [target.idColumnLetter, target.statusColumnLetter]));
     const blockResponse = await readRanges(sheets, spreadsheetId,
-        found.map(target => `'Notifikasi'!${target.idColumnLetter}3:${target.statusColumnLetter}`));
+        [...blocks].map(([start, end]) => `'Notifikasi'!${start}3:${end}`));
 
     // Two entries addressed to one recipient resolve to the same block length, so the second
     // would land on the first's row and silently replace it. Track the next free row per column.
-    const barisTerpakai = new Map();
-    found.forEach((target, index) => {
-        const kosong = 3 + (blockResponse.data.valueRanges?.[index]?.values || []).length;
-        target.row = Math.max(kosong, barisTerpakai.get(target.idColumnLetter) ?? 0);
-        barisTerpakai.set(target.idColumnLetter, target.row + 1);
+    const berikutnya = new Map([...blocks.keys()].map((column, index) =>
+        [column, 3 + (blockResponse.data.valueRanges?.[index]?.values || []).length]));
+    for (const target of found) {
+        target.row = berikutnya.get(target.idColumnLetter);
+        berikutnya.set(target.idColumnLetter, target.row + 1);
         target.id = target.row - 2;
-    });
+    }
 
     await writeRanges(sheets, spreadsheetId, found.map(target => ({
         range: `'Notifikasi'!${target.idColumnLetter}${target.row}:${target.statusColumnLetter}${target.row}`,
@@ -506,7 +484,7 @@ oauth2Client.on('tokens', () => saveOAuthTokens(oauth2Client.credentials));
 
 async function loadOAuthTokens() {
     try {
-        const result = await sql`SELECT * FROM oauth_tokens WHERE id = 1 LIMIT 1`;
+        const result = await sql`SELECT access_token, refresh_token, expiry_date FROM oauth_tokens WHERE id = 1 LIMIT 1`;
         if (result.length > 0) {
             const tokenData = result[0];
             const tokens = {
@@ -552,7 +530,7 @@ oauth2ClientVerif.on('tokens', () => saveVerifOAuthTokens(oauth2ClientVerif.cred
 
 async function loadVerifOAuthTokens() {
     try {
-        const result = await sql`SELECT * FROM oauth_tokens_verif WHERE id = 1 LIMIT 1`;
+        const result = await sql`SELECT access_token, refresh_token, expiry_date FROM oauth_tokens_verif WHERE id = 1 LIMIT 1`;
         if (result.length > 0) {
             const tokenData = result[0];
             const tokens = {
@@ -759,7 +737,7 @@ app.post("/login-auth", async (req, res) => {
 
         //Get user data
         const userData= await sql`
-            SELECT * FROM poriku_users WHERE username = ${username} LIMIT 1
+            SELECT id, username, name, role, password FROM poriku_users WHERE username = ${username} LIMIT 1
         `;
         //Check if user exist
         if (userData.length === 0 ){
@@ -1069,7 +1047,7 @@ const isAkhirPekan = (iso) => [0, 6].includes(new Date(`${iso}T00:00:00Z`).getUT
 
 // A booking made through this app has to be visible on the next press of the button, or
 // the panel invites the very double booking it exists to prevent
-const forgetSisaGup = (spreadsheetId) => pembayaranBpCache.delete(`sisa-gup|${spreadsheetId}`);
+const forgetSisaGup = (spreadsheetId) => backendRequestCache.delete(`sisa-gup|${spreadsheetId}`);
 
 // An admin may close the month early - past the batas the grid grays the dates out and
 // says no GUP may be submitted there. Kept in Postgres so neither reading nor writing it
@@ -1368,20 +1346,22 @@ function isPjkRepairOverdue(deadline, serverDate) {
         && date.getUTCDate() === day && serverDate > iso;
 }
 
-async function ensurePjkMonitorColumns(spreadsheetId) {
-    const flow = AJUAN_FLOWS.verif;
-    const response = await withBackoff(() => sheets.spreadsheets.get({
-        spreadsheetId, fields: "sheets(properties(sheetId,title,gridProperties.columnCount))",
-    }));
-    const sheet = response.data.sheets?.find(item => item.properties.title === flow.antrianSheet);
-    if (!sheet) throw new Error("Sheet antrian verifikasi tidak ditemukan.");
-    const required = flow.adminPengubahColumn.charCodeAt(0) - 64;
-    const count = sheet.properties.gridProperties.columnCount;
-    if (count < required) {
-        await withBackoff(() => sheets.spreadsheets.batchUpdate({spreadsheetId, requestBody: {requests: [
-            {appendDimension: {sheetId: sheet.properties.sheetId, dimension: "COLUMNS", length: required - count}},
-        ]}}));
-    }
+function ensurePjkMonitorColumns(spreadsheetId) {
+    return cached(`pjk-columns|${spreadsheetId}`, async () => {
+        const flow = AJUAN_FLOWS.verif;
+        const response = await withBackoff(() => sheets.spreadsheets.get({
+            spreadsheetId, fields: "sheets(properties(sheetId,title,gridProperties.columnCount))",
+        }));
+        const sheet = response.data.sheets?.find(item => item.properties.title === flow.antrianSheet);
+        if (!sheet) throw new Error("Sheet antrian verifikasi tidak ditemukan.");
+        const required = flow.adminPengubahColumn.charCodeAt(0) - 64;
+        const count = sheet.properties.gridProperties.columnCount;
+        if (count < required) {
+            await withBackoff(() => sheets.spreadsheets.batchUpdate({spreadsheetId, requestBody: {requests: [
+                {appendDimension: {sheetId: sheet.properties.sheetId, dimension: "COLUMNS", length: required - count}},
+            ]}}));
+        }
+    }, 0);
 }
 
 // Jenis is stored as a label, so the flow a row belongs to is read back off it
@@ -1467,10 +1447,25 @@ const mirrorRowKey = (timestamp, nama) =>
 // mirror existed simply has none and one can be registered, whereas an ambiguous match must
 // be left alone - so callers that can tell them apart get the whole list. Takes the rows
 // rather than fetching them so callers that already hold the sheet do not pay for a second read.
-function findMirrorAntrianMatches(mirrorRows, antrianRowValues) {
+function indexMirrorAntrianRows(mirrorRows) {
+    const byKey = new Map();
+    mirrorRows.forEach((row, index) => {
+        const key = mirrorRowKey(row?.[1], row?.[2]);
+        if (!byKey.has(key)) byKey.set(key, []);
+        byKey.get(key).push(index);
+    });
+    return byKey;
+}
+
+function findMirrorAntrianMatches(mirrorRows, antrianRowValues, mirrorIndex) {
     const key = mirrorRowKey(antrianRowValues?.[1], antrianRowValues?.[2]);
     if (key === mirrorRowKey("", "")) return []; // nothing to match on
 
+    if (mirrorIndex) {
+        return (mirrorIndex.get(key) || []).map(index => ({
+            row: index + 1, canonical: toCanonicalAntrianRow(mirrorRows[index], AJUAN_FLOWS.verif),
+        }));
+    }
     const matches = [];
     (mirrorRows || []).forEach((row, index) => {
         if (mirrorRowKey(row?.[1], row?.[2]) === key) {
@@ -2443,9 +2438,9 @@ app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
         const tableColumnCount = hasTable ? tabledata[0].length : 0;
             // Getting sheet ID
         // Get Sheet IDs with backoff
-        const sheetInfo = hasTable ? await withBackoff(async () => {
-            return await sheets.spreadsheets.get({ spreadsheetId });
-        }) : null;
+        const sheetInfo = hasTable ? await withBackoff(() => sheets.spreadsheets.get({
+            spreadsheetId, fields: "sheets.properties(sheetId,title)",
+        })) : null;
 
         const tableSheetId = hasTable
             ? sheetInfo.data.sheets.find((s) => s.properties.title === flowConfig.tableSheet).properties.sheetId
@@ -2903,16 +2898,13 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
 
         // The month picker only uses the completed buckets, which need no PJK mirror data.
-        const [response, mirrorResponse] = await Promise.all([
-            readRange(sheets, spreadsheetId, `'${gupFlow.antrianSheet}'!B:B`),
-            filterMonth ? null : readRange(
-                sheets,
-                spreadsheetId,
-                `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.antrianLastColumn}`,
-            ),
-        ]);
+        const dateRange = `'${gupFlow.antrianSheet}'!B:B`;
+        const mirrorRange = `'${AJUAN_FLOWS.verif.antrianSheet}'!B:${AJUAN_FLOWS.verif.pjk.kelengkapan}`;
+        const [dateRows, mirrors] = filterMonth
+            ? [(await readRange(sheets, spreadsheetId, dateRange)).data.values]
+            : (await readRanges(sheets, spreadsheetId, [dateRange, mirrorRange])).data.valueRanges.map(range => range.values);
 
-        const filteredRows = (response.data.values || [])
+        const filteredRows = (dateRows || [])
             .map((row, index) => ({ date: row[0], rowIndex: index + 1 }))
             .filter(({ date }) => date && (
                 (!filterMonth && isHistoricalYear) ||
@@ -2926,9 +2918,8 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
         const reversedRows = filteredRows.reverse();
 
         // Fetch full row data using continuous range to avoid URL length issues
-        const rowIndices = reversedRows.map(row => row.rowIndex);
-        const minRow = Math.min(...rowIndices);
-        const maxRow = Math.max(...rowIndices);
+        const minRow = reversedRows.at(-1).rowIndex;
+        const maxRow = reversedRows[0].rowIndex;
 
         const batchGetResponse = await readRange(sheets, spreadsheetId,
             `'${gupFlow.antrianSheet}'!A${minRow}:${gupFlow.adminPengubahColumn}${maxRow}`);
@@ -2957,8 +2948,8 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
 
         // PJK status of each mirror row, keyed the same way delete and edit pair them
         const pjkByKey = new Map();
-        for (const row of mirrorResponse?.data.values || []) {
-            pjkByKey.set(mirrorRowKey(row?.[1], row?.[2]), [row?.[PJK_COLUMN.substansi], row?.[PJK_COLUMN.kelengkapan]]);
+        for (const row of mirrors || []) {
+            pjkByKey.set(mirrorRowKey(row[0], row[1]), [row[PJK_COLUMN.substansi - 1], row[PJK_COLUMN.kelengkapan - 1]]);
         }
 
         // Bendahara is done but the verifikator has not signed off yet. A row with no mirror
@@ -3654,7 +3645,7 @@ const readWriteTable = (spreadsheetId) => cached(`write-table|${spreadsheetId}`,
     return response.data.valueRanges.map(range => range.values || []);
 }, WRITE_TABLE_TTL_MS);
 
-const forgetWriteTable = (spreadsheetId) => pembayaranBpCache.delete(`write-table|${spreadsheetId}`);
+const forgetWriteTable = (spreadsheetId) => backendRequestCache.delete(`write-table|${spreadsheetId}`);
 
 const WRITE_TABLE_CARI = {
     uraian: { range: 0, index: 0, build: includesTerm },              // B, Nama Kegiatan
@@ -4347,26 +4338,13 @@ app.get("/verifikasi/data-pjk", async (req, res) => {
 
         let rowData = [];
         let totalPages = 0;
-        let message = true;
+        const message = allRows.length > 0;
 
-        if (allRows.length === 0) {
-            message = false;
-        } else {
-            //Sort by Column B (nomorSpm) from highest to lowest number
-            allRows = allRows.sort((a, b) => {
-                // Extract numeric part from nomorSpm (e.g., "00001A" -> 1)
-                const getNumericPart = (spm) => {
-                    if (!spm) return 0;
-                    const match = spm.match(/^(\d+)/);
-                    return match ? parseInt(match[1], 10) : 0;
-                };
-                
-                const numA = getNumericPart(a.nomorSpm);
-            const numB = getNumericPart(b.nomorSpm);
-                
-                // Sort from highest to lowest
-                return numB - numA;
-            });
+        if (message) {
+            // Parse the numeric prefix once per SPM. Sorting remains stable for ties.
+            allRows = allRows.map(row => ({
+                rowIndex: row.rowIndex, number: parseInt(String(row.nomorSpm).match(/^\d+/)?.[0] || "0", 10),
+            })).sort((a, b) => b.number - a.number);
 
             //Pagination logic
             const startIndex = (page - 1) * limit;
@@ -4375,15 +4353,13 @@ app.get("/verifikasi/data-pjk", async (req, res) => {
 
             //Fetch Rows with pagination
             const rowRanges = paginatedRows.map(row => `'Daftar SPM'!A${row.rowIndex}:J${row.rowIndex}`);
-            const batchGetResponse = await readRanges(sheets2, spreadsheetIdVerif, rowRanges)
-            rowData = batchGetResponse.data.valueRanges.map(row => {
-                const rowValues = row.values[0] || [];
-                // Ensure each row has 10 columns by filling blanks with ""
-                while (rowValues.length < 10) {
-                    rowValues.push("");
-                }
-                return rowValues;
-            });
+            if (rowRanges.length) {
+                const batchGetResponse = await readRanges(sheets2, spreadsheetIdVerif, rowRanges);
+                rowData = batchGetResponse.data.valueRanges.map(row => {
+                    const rowValues = row.values?.[0] || [];
+                    return [...rowValues, ...Array(Math.max(0, 10 - rowValues.length)).fill("")];
+                });
+            }
             totalPages = Math.ceil(allRows.length / limit);
             if (satkerPrefix === "" && filterKeyword === "" && searchKeyword === "" && parseInt(page) === parseInt(totalPages)) {
                 rowData.pop()
@@ -4737,7 +4713,7 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
 
 const PJK_DRPP_SHEETS_TTL_MS = 15_000;
 const pjkDrppSheetsKey = spreadsheetId => `pjk-drpp-sheets|${spreadsheetId}`;
-const forgetPjkDrppSheets = spreadsheetId => pembayaranBpCache.delete(pjkDrppSheetsKey(spreadsheetId));
+const forgetPjkDrppSheets = spreadsheetId => backendRequestCache.delete(pjkDrppSheetsKey(spreadsheetId));
 
 function readPjkDrppSheets(spreadsheetId) {
     // The catalog and PDF requests need the same workbook data to check eligibility and links.
@@ -5328,7 +5304,7 @@ async function saveGajiOAuthTokens(tokens) {
 
 async function loadGajiOAuthTokens() {
     try {
-        const result = await sql`SELECT * FROM oauth_tokens_gaji WHERE id = 1 LIMIT 1`;
+        const result = await sql`SELECT access_token, refresh_token, expiry_date FROM oauth_tokens_gaji WHERE id = 1 LIMIT 1`;
         if (result.length > 0) {
             oauth2ClientGaji.setCredentials({
                 access_token: result[0].access_token,
@@ -5346,17 +5322,19 @@ async function loadGajiOAuthTokens() {
     }
 }
 
-async function ensureGajiDriveReady() {
-    if (!driveGaji || !oauth2ClientGaji.credentials.access_token) {
-        const loaded = await loadGajiOAuthTokens();
-        if (!loaded) return false;
-    }
-    if (oauth2ClientGaji.credentials.expiry_date && oauth2ClientGaji.credentials.expiry_date < Date.now()) {
-        await oauth2ClientGaji.refreshAccessToken();
-        bangunKlienGaji();
-        await saveGajiOAuthTokens(oauth2ClientGaji.credentials);
-    }
-    return true;
+function ensureGajiDriveReady() {
+    return cached("gaji-drive-ready", async () => {
+        if (!driveGaji || !oauth2ClientGaji.credentials.access_token) {
+            const loaded = await loadGajiOAuthTokens();
+            if (!loaded) return false;
+        }
+        if (oauth2ClientGaji.credentials.expiry_date && oauth2ClientGaji.credentials.expiry_date < Date.now()) {
+            await oauth2ClientGaji.refreshAccessToken();
+            bangunKlienGaji();
+            await saveGajiOAuthTokens(oauth2ClientGaji.credentials);
+        }
+        return true;
+    }, 0);
 }
 
 // REFACTOR: the readiness check plus its response was repeated across six routes. Both
@@ -5582,7 +5560,9 @@ async function deleteSheetRow(spreadsheetId, sheetName, firstRow, rowNumber, fil
         }
     }
 
-    const sheetInfo = await withBackoff(() => sheets2.spreadsheets.get({ spreadsheetId }));
+    const sheetInfo = await withBackoff(() => sheets2.spreadsheets.get({
+        spreadsheetId, fields: "sheets.properties(sheetId,title)",
+    }));
     const sheetId = sheetInfo.data.sheets
         .find(s => s.properties.title === sheetName)?.properties.sheetId;
     if (sheetId === undefined) return false;
@@ -5596,15 +5576,19 @@ async function deleteSheetRow(spreadsheetId, sheetName, firstRow, rowNumber, fil
         }
     }));
 
-    const remaining = await readRange(sheets2, spreadsheetId, `'${sheetName}'!A${firstRow}:A`);
-    const count = (remaining.data.values || []).length;
-    if (count > 0) {
-        await writeRange(sheets2, spreadsheetId,
-            `'${sheetName}'!A${firstRow}:A${firstRow + count - 1}`,
-            Array.from({ length: count }, (_, i) => [i + 1]), "RAW",
-        );
-    }
+    const remaining = await readRange(sheets2, spreadsheetId, `'${sheetName}'!A${firstRow}:A`, {
+        valueRenderOption: "UNFORMATTED_VALUE",
+    });
+    const numbering = renumberSheetRows(sheetName, firstRow, remaining.data.values || []);
+    if (numbering) await writeRange(sheets2, spreadsheetId, numbering.range, numbering.values, "RAW");
     return true;
+}
+
+function appendDokumenRows(spreadsheetId, entries) {
+    return queuePembayaranBpWrite(`dokumen-gaji|${spreadsheetId}`, () => appendNumberedSheetRows(entries,
+        async ranges => (await readRanges(sheets2, spreadsheetId, ranges)).data.valueRanges,
+        updates => writeRanges(sheets2, spreadsheetId, updates, "USER_ENTERED"),
+    ));
 }
 
 // Separate from the shared `upload` so existing routes keep their unrestricted storage
@@ -5681,45 +5665,14 @@ app.post("/dokumen-gaji/kirim", handleDokumenGajiUpload, async (req, res) => {
         });
         const fileLink = driveResponse.data.webViewLink || "";
 
-        // Next free row / running No. Sheets trims trailing empty rows, so the
-        // length of column A is the offset of the last populated row from row 2.
-        const existingResponse = await readRange(
-            sheets2,
-            spreadsheetId,
-            `'${DOKUMEN_GAJI_SHEET}'!A${DOKUMEN_GAJI_FIRST_ROW}:A`,
-        );
-        const existingRows = existingResponse.data.values || [];
-        const targetRow = DOKUMEN_GAJI_FIRST_ROW + existingRows.length;
-        const nextId = existingRows.length + 1;
-
-        await writeRange(
-            sheets2,
-            spreadsheetId,
-            `'${DOKUMEN_GAJI_SHEET}'!A${targetRow}:H${targetRow}`,
-            [[
-                nextId,
-                getFormattedDate().fullDateTimeFormat,
-                tanggalSurat,
-                nomorSurat,
-                namaTercantum,
-                statusPegawai,
-                keteranganSurat,
-                fileLink,
-            ]],
-            "USER_ENTERED",
-        );
-
-        // Dual-write to Surat Masuk (Jenis = "Gaji")
-        const smExisting = await readRange(sheets2, spreadsheetId,
-            `'${SURAT_MASUK_SHEET}'!A${SURAT_MASUK_FIRST_ROW}:A`);
-        const smCount = (smExisting.data.values || []).length;
-        const smTarget = SURAT_MASUK_FIRST_ROW + smCount;
-
-        await writeRange(sheets2, spreadsheetId,
-            `'${SURAT_MASUK_SHEET}'!A${smTarget}:H${smTarget}`,
-            [[smCount + 1, getFormattedDate().fullDateFormat, tanggalSurat,
-              nomorSurat, keteranganSurat, mediaKirim, JENIS_GAJI, fileLink]],
-            "USER_ENTERED");
+        const { fullDateTimeFormat, fullDateFormat } = getFormattedDate();
+        await appendDokumenRows(spreadsheetId, [
+            { sheet: DOKUMEN_GAJI_SHEET, firstRow: DOKUMEN_GAJI_FIRST_ROW,
+                cells: [fullDateTimeFormat, tanggalSurat, nomorSurat, namaTercantum,
+                    statusPegawai, keteranganSurat, fileLink] },
+            { sheet: SURAT_MASUK_SHEET, firstRow: SURAT_MASUK_FIRST_ROW,
+                cells: [fullDateFormat, tanggalSurat, nomorSurat, keteranganSurat, mediaKirim, JENIS_GAJI, fileLink] },
+        ]);
 
         return res.status(200).json({ message: "Dokumen Berhasil Dikirim" });
 
@@ -5770,31 +5723,11 @@ app.post("/surat-masuk/kirim", handleDokumenGajiUpload, async (req, res) => {
         });
         const fileLink = driveResponse.data.webViewLink || "";
 
-        const existingResponse = await readRange(
-            sheets2,
-            spreadsheetId,
-            `'${SURAT_MASUK_SHEET}'!A${SURAT_MASUK_FIRST_ROW}:A`,
-        );
-        const existingRows = existingResponse.data.values || [];
-        const targetRow = SURAT_MASUK_FIRST_ROW + existingRows.length;
-        const nextId = existingRows.length + 1;
-
-        await writeRange(
-            sheets2,
-            spreadsheetId,
-            `'${SURAT_MASUK_SHEET}'!A${targetRow}:H${targetRow}`,
-            [[
-                nextId,
-                getFormattedDate().fullDateFormat,
-                tanggalSurat,
-                nomorSurat,
-                keterangan,
-                mediaKirim,
-                JENIS_BIASA,
-                fileLink,
-            ]],
-            "USER_ENTERED",
-        );
+        await appendDokumenRows(spreadsheetId, [{
+            sheet: SURAT_MASUK_SHEET, firstRow: SURAT_MASUK_FIRST_ROW,
+            cells: [getFormattedDate().fullDateFormat, tanggalSurat, nomorSurat, keterangan,
+                mediaKirim, JENIS_BIASA, fileLink],
+        }]);
 
         return res.status(200).json({ message: "Surat Masuk Berhasil Dikirim" });
 
@@ -6317,12 +6250,12 @@ app.get("/home/dashboard", async (req, res) => {
                 sheets,
                 getSpreadsheetId(req, 'AJUAN'),
                 [
-                    `'${verifFlow.antrianSheet}'!A3:${verifFlow.antrianLastColumn}`,
-                    `'${AJUAN_FLOWS.gup.antrianSheet}'!A:${AJUAN_FLOWS.gup.antrianLastColumn}`,
+                    `'${verifFlow.antrianSheet}'!A3:${verifFlow.pjk.selesaiVerif}`,
+                    `'${AJUAN_FLOWS.gup.antrianSheet}'!A:P`,
                 ],
             ),
             spmSpreadsheetId
-                ? readRange(sheets2, spmSpreadsheetId, `'${DATABASE_SPM_SHEET}'!A2:Q`)
+                ? readRange(sheets2, spmSpreadsheetId, `'${DATABASE_SPM_SHEET}'!A2:M`)
                 : null,
         ]);
 
@@ -8437,20 +8370,11 @@ function toSheetSerial(value) {
 // The form asks for these every time the panel opens, so cache them per spreadsheet +
 // tab rather than making three Google round trips each time.
 const PEMBAYARAN_BP_CACHE_TTL_MS = 5 * 60 * 1000;
-// Also backs the sisa GUP snapshot; the key prefix is the namespace, not the name
-const pembayaranBpCache = new Map();
+// Keys identify the workflow and, for Sheets reads, the workbook or tab.
+const backendRequestCache = new Map();
 
 function cached(key, produce, ttl = PEMBAYARAN_BP_CACHE_TTL_MS) {
-    const hit = pembayaranBpCache.get(key);
-    if (hit && hit.expires > Date.now()) return hit.value;
-    const value = produce();
-    const entry = { value, expires: Date.now() + ttl };
-    pembayaranBpCache.set(key, entry);
-    // Never remember a rejection, or one blip poisons the cache for 5 minutes
-    Promise.resolve(value).catch(() => {
-        if (pembayaranBpCache.get(key) === entry) pembayaranBpCache.delete(key);
-    });
-    return value;
+    return cachedRequest(backendRequestCache, key, produce, ttl);
 }
 
 function pembayaranBpSheetId(spreadsheetId, sheetName) {
@@ -8665,7 +8589,7 @@ async function pembayaranBpLinks(req, res, nomorSpm, current = {}) {
 // Every screen reading Pembayaran BP shares one cached snapshot, so a write has to drop
 // it or Cari SPM, Bukti Setor and Pembayaran TUP keep answering from the old rows.
 const forgetPembayaranBpRows = (spreadsheetId, sheetName) =>
-    pembayaranBpCache.delete(`rows|${spreadsheetId}|${sheetName}`);
+    backendRequestCache.delete(`rows|${spreadsheetId}|${sheetName}`);
 
 // Serialises anything that moves rows: two creates would target the same last row, and
 // a delete shifts every row below. Per spreadsheet, in-process only.
@@ -8887,18 +8811,19 @@ async function planSaktiImport(req, source) {
     }
 
     const payments = matchedByAjuan.size ? await readSaktiPayments(req) : new Map();
+    const mirrorIndex = matchedByAjuan.size > 1 ? indexMirrorAntrianRows(mirrorRows) : undefined;
     const plans = [...matchedByAjuan].map(([id, matches]) => {
         const { row, number } = ajuanById.get(id);
         return planSaktiAjuan({ id, row, number, matches, details: monitoringByAjuan.get(id),
-            year, mirrorRows, payments, adminName: req.viewer?.name });
+            year, mirrorRows, mirrorIndex, payments, adminName: req.viewer?.name });
     });
     const token = createHash("sha256").update(JSON.stringify({ year, spreadsheetId, results, plans })).digest("hex");
     return { spreadsheetId, results, plans, token,
         needsLinkColumn: !antrian.some(row => row.length > saktiLinkIndex) };
 }
 
-function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, payments, adminName }) {
-    const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row);
+function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, mirrorIndex, payments, adminName }) {
+    const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row, mirrorIndex);
     const [mirror] = mirrorMatches;
     const mirrorRow = mirror && mirrorRows[mirror.row - 1];
     const link = readSaktiLink(row[saktiLinkIndex]);
@@ -9065,10 +8990,11 @@ async function syncSaktiDatesAfterPayment(req, ...nomorSpm) {
             readRange(sheets, spreadsheetId, SAKTI_MIRROR),
         ]);
         const mirrorRows = mirrorResponse.data.values || [];
+        const mirrorIndex = candidates.length > 1 ? indexMirrorAntrianRows(mirrorRows) : undefined;
         const writes = [];
         let needsReview = false;
         for (const { row, number, link } of candidates) {
-            const mirrors = findMirrorAntrianMatches(mirrorRows, row);
+            const mirrors = findMirrorAntrianMatches(mirrorRows, row, mirrorIndex);
             if (mirrors.length > 1) {
                 needsReview = true;
                 continue;
@@ -9428,7 +9354,7 @@ app.patch("/bendahara/pembayaran-bp/rek-koran", handleRekKoranUpload, async (req
             const oldUrl = target.berkas[month].url;
             const url = await replaceDriveAttachment(req.file, driveFolderIdRekKoran, oldUrl, nama);
             if (url === oldUrl && hasAttachmentCellValue(cells?.[REK_KORAN_FIRST_MONTH + month], nama, url)) {
-                pembayaranBpCache.delete(`rek-koran|${spreadsheetId}`);
+                backendRequestCache.delete(`rek-koran|${spreadsheetId}`);
                 return { nama, url };
             }
 
@@ -9447,7 +9373,7 @@ app.patch("/bendahara/pembayaran-bp/rek-koran", handleRekKoranUpload, async (req
                 }}] },
             }));
 
-            pembayaranBpCache.delete(`rek-koran|${spreadsheetId}`);
+            backendRequestCache.delete(`rek-koran|${spreadsheetId}`);
             // Best effort: the cell already points at the new berkas, so a leftover old file
             // must not turn a successful upload into an error
             if (oldUrl !== url) {
@@ -9779,19 +9705,6 @@ function kkpPrefix(nama) {
     return sisa.replace(/[^A-Z]/g, "").slice(0, KKP_PREFIX_MAKS) || "KKP";
 }
 
-// UMUM01 -> prefix UMUM, nomor 1. A code that does not parse is one an admin typed by
-// hand; it still groups, it just never takes part in the numbering.
-const KKP_KODE_POLA = /^([A-Z]+)(\d+)$/;
-
-function kodeBerikutnya(prefix, dipakai) {
-    let tertinggi = 0;
-    for (const kode of dipakai) {
-        const cocok = KKP_KODE_POLA.exec(normalizeSatker(kode));
-        if (cocok && cocok[1] === prefix) tertinggi = Math.max(tertinggi, Number(cocok[2]));
-    }
-    return `${prefix}${String(tertinggi + 1).padStart(2, "0")}`;
-}
-
 function kkpToRecord(cells, rowNumber) {
     const record = { rowNumber };
     for (const column of KKP_COLUMNS) {
@@ -10097,14 +10010,14 @@ app.get("/kkp/transaksi", antrikanTransaksiKkp(async (req, res, spreadsheetId) =
         } catch (error) {
             console.error("Daftar unit kerja tidak tersedia untuk Kelola KKP:", error?.message || error);
         }
-        const semuaKode = baris.map(row => row.kode).filter(Boolean);
+        const nomorKode = indexKkpCodeNumbers(baris);
 
         return res.status(200).json({
             tahun: getRequestYear(req),
             transaksiVia: KKP_TRANSAKSI_VIA,
             unitKerja: unitDikenal.map(unit => {
                 const prefix = kkpPrefix(unit.nama);
-                return { nama: unit.nama, prefix, kodeBaru: kodeBerikutnya(prefix, semuaKode) };
+                return { nama: unit.nama, prefix, kodeBaru: nextKkpCode(prefix, nomorKode) };
             }),
             grup: [...grup.values()]
                 .sort((a, b) => a.kode.localeCompare(b.kode, "id"))
@@ -10143,7 +10056,7 @@ app.post("/kkp/transaksi", handleKkpUpload, antrikanTransaksiKkp(async (req, res
             if (item.lunas) return res.status(409).json({ message: grupTerkunci(grup, diminta) });
             kode = item.kode;
         } else {
-            kode = kodeBerikutnya(kkpPrefix(nilai.unitKerja), baris.map(row => row.kode).filter(Boolean));
+            kode = nextKkpCode(kkpPrefix(nilai.unitKerja), indexKkpCodeNumbers(baris));
         }
 
         // Uploaded only once the form has passed, so a rejected entry leaves no orphan
@@ -10343,9 +10256,16 @@ function susunSurat({ dari, ke, subjek, teks, lampiran }) {
 
 // Nothing here may hang a caller: the form route sends inside the write queue, so a stalled
 // Gmail call would hold every other submission behind it.
-const dalamBatas = (janji, ms) => Promise.race([janji, new Promise((resolve, reject) => {
-    setTimeout(() => reject(new Error("Pengiriman e-mail melebihi batas waktu.")), ms).unref?.();
-})]);
+async function dalamBatas(janji, ms) {
+    let timer;
+    try {
+        return await Promise.race([janji, new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error("Pengiriman e-mail melebihi batas waktu.")), ms).unref();
+        })]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 // An MX lookup catches the typo class the send cannot: a domain that does not exist, or one
 // that accepts no mail at all. It says nothing about the name in front of the @ - that only
@@ -10365,7 +10285,7 @@ async function domainMenerimaSurat(email) {
 // checked here where the reason can be said plainly. Per file, multer already caps at 10 MB.
 const EMAIL_BATAS_TOTAL = 20 * 1024 * 1024;
 
-async function kirimSurat({ ke, subjek, teks, lampiran }) {
+async function kirimSurat({ ke, subjek, teks, lampiran }, domainDiperiksa) {
     if (!await ensureGajiDriveReady()) throw new Error("Akun pengirim e-mail belum terhubung.");
     const total = (lampiran || []).reduce((jumlah, item) => jumlah + item.isi.length, 0);
     if (total > EMAIL_BATAS_TOTAL) {
@@ -10374,7 +10294,7 @@ async function kirimSurat({ ke, subjek, teks, lampiran }) {
     }
     // Checked here rather than only on the public form, so an address corrected by hand or a
     // domain that has since lapsed is caught before a send that could only bounce
-    if (!await domainMenerimaSurat(ke)) throw new Error(`Domain alamat "${ke}" tidak menerima e-mail.`);
+    if (!domainDiperiksa && !await domainMenerimaSurat(ke)) throw new Error(`Domain alamat "${ke}" tidak menerima e-mail.`);
     const mime = susunSurat({ dari: EMAIL_ALAMAT_PENGIRIM, ke, subjek, teks, lampiran });
     // media upload, not a raw request body: a 10 MB attachment is base64 past the cap for a
     // plain JSON send, and the failure mode there is a 413 rather than anything readable
@@ -10386,9 +10306,9 @@ async function kirimSurat({ ke, subjek, teks, lampiran }) {
 
 // Never throws: every caller records the outcome in the sheet and carries on, because the
 // permintaan and the uploaded document are both valid whether or not the mail left.
-async function cobaKirimSurat(surat) {
+async function cobaKirimSurat(surat, { domainDiperiksa = false } = {}) {
     try {
-        await kirimSurat(surat);
+        await kirimSurat(surat, domainDiperiksa);
         return { berhasil: true, pesan: "" };
     } catch (error) {
         console.error("Gagal mengirim e-mail Layanan Gaji:", error);
@@ -10605,7 +10525,7 @@ async function readLayananGajiRecords(spreadsheetId) {
 const layananGajiRowsKey = (spreadsheetId) => `layanan-gaji|${spreadsheetId}`;
 const bacaLayananGaji = (spreadsheetId) => cached(layananGajiRowsKey(spreadsheetId),
     () => readLayananGajiRecords(spreadsheetId), PEMBAYARAN_BP_SEARCH_TTL_MS);
-const forgetLayananGajiRows = (spreadsheetId) => pembayaranBpCache.delete(layananGajiRowsKey(spreadsheetId));
+const forgetLayananGajiRows = (spreadsheetId) => backendRequestCache.delete(layananGajiRowsKey(spreadsheetId));
 
 // --- Layanan Gaji: pantulan ---------------------------------------------------------
 // A send reports that Gmail accepted the message, never that it arrived; a mailbox that does
@@ -10645,12 +10565,13 @@ async function cariPantulan() {
             userId: "me", q: `from:mailer-daemon ${PANTULAN_JENDELA}`, maxResults: 50,
         }));
         const ids = (daftar.data.messages || []).map(pesan => pesan.id);
+        const ditemukan = new Set(ids);
         for (const id of ids) {
             if (!pantulanDibaca.has(id)) pantulanDibaca.set(id, await bacaPantulan(id));
         }
         // Rebuilt from the listing, so an id that has aged out of the window is dropped too
         for (const id of pantulanDibaca.keys()) {
-            if (!ids.includes(id)) pantulanDibaca.delete(id);
+            if (!ditemukan.has(id)) pantulanDibaca.delete(id);
         }
         return ids.map(id => pantulanDibaca.get(id)).filter(item => item.alamat.length > 0);
     } catch (error) {
@@ -10718,7 +10639,7 @@ app.post("/layanan-gaji/periksa-email", async (req, res) => {
         const jumlah = baris.filter(row => row.statusEmail === LAYANAN_GAJI_EMAIL_MATI).length;
         if (await selaraskanPantulan(spreadsheetId, baris)) forgetLayananGajiRows(spreadsheetId);
         // Dropped so the timed sweep does not answer from a window this check has overtaken
-        pembayaranBpCache.delete(`pantulan|${spreadsheetId}`);
+        backendRequestCache.delete(`pantulan|${spreadsheetId}`);
 
         const baru = baris.filter(row => row.statusEmail === LAYANAN_GAJI_EMAIL_MATI).length - jumlah;
         return res.status(200).json({
@@ -10942,20 +10863,22 @@ async function unggahLampiranGaji(req, res, record) {
     }
     if (!await requireGajiDriveReady(res, "Token Lampiran Layanan Gaji")) return null;
 
+    const files = (req.files || []).map(file => ({
+        file, jenis: record.daftarJenis[parseInt(String(file.fieldname).split("-")[1], 10)],
+    }));
+    if (files.some(({ jenis }) => !jenis)) {
+        res.status(400).json({ message: "Jenis permintaan untuk berkas ini tidak dikenal." });
+        return null;
+    }
+
     const fileCounts = {};
-    for (const file of req.files || []) {
+    for (const { file } of files) {
         fileCounts[file.fieldname] = (fileCounts[file.fieldname] || 0) + 1;
     }
 
     const fileIndexes = {};
     const baru = [];
-    for (const file of req.files || []) {
-        const posisi = parseInt(String(file.fieldname).split("-")[1], 10);
-        const jenis = record.daftarJenis[posisi];
-        if (!jenis) {
-            res.status(400).json({ message: "Jenis permintaan untuk berkas ini tidak dikenal." });
-            return null;
-        }
+    for (const { file, jenis } of files) {
         
         fileIndexes[file.fieldname] = (fileIndexes[file.fieldname] || 0) + 1;
         const total = fileCounts[file.fieldname];
@@ -11312,16 +11235,19 @@ app.post("/layanan-gaji/form", async (req, res) => {
                 `'${LAYANAN_GAJI_SHEET}'!${LAYANAN_GAJI_COUNTER_CELL}`,
             ])).data.valueRanges;
             const isi = kolom.values || [];
-            const nomor = isi.map(row => parseInt(row?.[0], 10)).filter(Number.isInteger);
             // Never below what the counter has issued, and never below what is on the sheet:
             // the counter is authoritative for deleted rows, the rows for hand typed ones
-            const berikutnya = Math.max(parseInt(hitungan.values?.[0]?.[0], 10) || 0, 0, ...nomor) + 1;
+            const terakhir = isi.reduce((max, row) => {
+                const nomor = parseInt(row?.[0], 10);
+                return Number.isInteger(nomor) ? Math.max(max, nomor) : max;
+            }, Math.max(0, parseInt(hitungan.values?.[0]?.[0], 10) || 0));
+            const berikutnya = terakhir + 1;
             const baris = { ...nilai, no: berikutnya, timestamp: getFormattedDate().fullDateTimeVerifFormat };
 
             // Mailed before the row is written, not after, so the outcome lands in the same
             // write as the permintaan itself - one Sheets write per submission rather than two,
             // and the row never briefly claims an e-mail that had not been attempted.
-            const surat = await cobaKirimSurat(suratAntrian(baris));
+            const surat = await cobaKirimSurat(suratAntrian(baris), { domainDiperiksa: true });
             baris.statusEmail = surat.berhasil ? LAYANAN_GAJI_EMAIL_AKTIF : LAYANAN_GAJI_EMAIL_MATI;
             baris.keterangan = surat.pesan;
 

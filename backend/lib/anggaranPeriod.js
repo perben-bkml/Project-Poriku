@@ -63,14 +63,27 @@ export function periodAggregates(rows, override, {tahun,mulai,akhir}) {
         cumulativePartial:Boolean(undated || cutoff && akhir<cutoff)};
 }
 
+function indexFirst(items, keyOf) {
+    const index = new Map();
+    for (const item of items) {
+        const key = keyOf(item);
+        if (!index.has(key)) index.set(key, item);
+    }
+    return index;
+}
+
 export function attachCumulative(period, cumulative, incomplete) {
     const attach=(row,other) => ({...row,realisasiKumulatif:incomplete ? null : other?.realisasi || 0,
         sisa:incomplete || row.pagu===null ? null : row.pagu-(other?.realisasi || 0)});
+    const byUnit = indexFirst(cumulative, unit => unitKey(unit.unitKerja));
+    const kode = item => item.kode;
     return period.map(unit=>{
-        const total=cumulative.find(u=>unitKey(u.unitKerja)===unitKey(unit.unitKerja));
+        const total = byUnit.get(unitKey(unit.unitKerja));
+        const byMak = indexFirst(total?.mak || [], kode);
         return {...attach(unit,total),mak:unit.mak.map(mak=>{
-            const other=total?.mak.find(m=>m.kode===mak.kode);
-            return {...attach(mak,other),akun:mak.akun.map(a=>attach(a,other?.akun.find(v=>v.kode===a.kode)))};
+            const other = byMak.get(mak.kode);
+            const byAkun = indexFirst(other?.akun || [], kode);
+            return {...attach(mak,other),akun:mak.akun.map(a=>attach(a,byAkun.get(a.kode)))};
         })};
     });
 }

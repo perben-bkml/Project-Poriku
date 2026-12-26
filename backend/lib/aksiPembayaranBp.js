@@ -50,16 +50,24 @@ export function parseAksiBpLog(values,sheetId) {
 // the full request again. The log is updated in the same Sheets batch as the amount.
 export function planAksiBp({source,sheetId,groups,legacy,payments,log,logNextRow,tanggalSp2d,details=new Map()}) {
     const own=new Map(log.filter(r=>r.source===source && r.sheetId===sheetId).map(r=>[r.spm,r]));
-    const touched=[...new Set([...groups.keys(),...[...own.values()].filter(r=>r.nominal>0).map(r=>r.spm),...legacy.keys()])].sort();
+    const touched=new Set([...groups.keys(),...[...own.values()].filter(r=>r.nominal>0).map(r=>r.spm),...legacy.keys()]);
+    // Keep workbook order for the preview token and keep duplicate rows visible to validation.
+    const relevantPayments=payments.filter(payment=>touched.has(payment.spm));
+    const paymentsBySpm=new Map();
+    for (const payment of relevantPayments) {
+        if (!paymentsBySpm.has(payment.spm)) paymentsBySpm.set(payment.spm,[]);
+        paymentsBySpm.get(payment.spm).push(payment);
+    }
+    const recordedSpms=new Set(log.filter(r=>r.sheetId===sheetId && r.nominal>0).map(r=>r.spm));
     const changes=[],registrations=[],contributions=[],additions=[];
     let nextRow=logNextRow;
-    for (const spm of touched) {
-        const matching=payments.filter(row=>row.spm===spm);
+    for (const spm of [...touched].sort()) {
+        const matching=paymentsBySpm.get(spm) || [];
         if (matching.length>1) throw aksiBpError(`Nomor SPM ${spm.padStart(5,'0')} ditemukan pada beberapa baris Pembayaran BP. Rapikan data ganda terlebih dahulu.`,409);
         const known=matching[0], entry=own.get(spm);
         const desired=integer(groups.get(spm) || 0);
         const previous=entry ? entry.nominal : known ? integer(legacy.get(spm) || 0) : 0;
-        if (!known && log.some(r=>r.sheetId===sheetId && r.spm===spm && r.nominal>0))
+        if (!known && recordedSpms.has(spm))
             throw aksiBpError(`Data SPM ${spm.padStart(5,'0')} pernah dicatat tetapi baris Pembayaran BP tidak ditemukan. Periksa perubahan langsung pada sheet.`,409);
         const current=known ? integer(known.nominal) : 0;
         if (current<previous) throw aksiBpError(`Nilai SPM ${spm.padStart(5,'0')} di Pembayaran BP lebih kecil daripada kontribusi sebelumnya. Periksa perubahan nominal terlebih dahulu.`,409);
@@ -75,7 +83,7 @@ export function planAksiBp({source,sheetId,groups,legacy,payments,log,logNextRow
     }
     const token=createHash('sha256').update(JSON.stringify({source,sheetId,tanggalSp2d,
         groups:[...groups].sort(),legacy:[...legacy].sort(),
-        payments:payments.filter(p=>touched.includes(p.spm)),own:[...own.values()].filter(r=>touched.includes(r.spm)),changes,registrations,contributions})).digest('hex');
+        payments:relevantPayments,own:[...own.values()].filter(r=>touched.has(r.spm)),changes,registrations,contributions})).digest('hex');
     return {token,changes,registrations,contributions,additions};
 }
 

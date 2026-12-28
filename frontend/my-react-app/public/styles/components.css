@@ -2812,12 +2812,41 @@ input[type="number"]::-webkit-inner-spin-button {
     scrollbar-width: thin;
     scrollbar-color: var(--theme-ink-00449c, #00449C) var(--theme-ink-e4e9f0, #E4E9F0);
 }
+.bp-form-fieldset {
+    border: 0;
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+}
 .bp-form-fields::-webkit-scrollbar { width: 11px; }
 .bp-form-fields::-webkit-scrollbar-track { background: var(--theme-fill-e4e9f0, #E4E9F0); }
 .bp-form-fields::-webkit-scrollbar-thumb {
     background: #00449C;
     border-radius: 10px;
     border: 2px solid var(--theme-border, #E4E9F0);
+}
+.bp-duplicate-dialog .fa-detail-heading-icon {
+    background: var(--theme-fill-fff8e9, #fff8e9);
+    color: var(--theme-ink-88500a, #88500a);
+}
+.bp-duplicate-record {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px;
+    margin: 0;
+    padding: 12px 16px;
+    border: 1px solid var(--theme-border, #e8cf9f);
+    border-radius: 8px;
+    background: var(--theme-fill-fff8e9, #fff8e9);
+    color: var(--theme-ink-594524, #594524);
+    font-size: 0.875rem;
+}
+.bp-duplicate-record dd {
+    margin: 4px 0 0;
+    font-size: 1rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
 }
 .bp-form-footer {
     flex: none;

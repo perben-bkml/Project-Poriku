@@ -9592,32 +9592,77 @@ app.post("/bendahara/pembayaran-bp", handlePembayaranBpUpload, async (req, res) 
         const dry = pembayaranBpCells(req.body, { buktiBayar: {}, buktiBayarDepositPajak: {} }, options);
         if (!dry.ok) return res.status(400).json({ message: dry.message });
 
-        const links = await pembayaranBpLinks(req, res, paddedNomorSpm(dry));
-        if (!links) return;
-        const built = pembayaranBpCells(req.body, links, options);
-        if (!built.ok) return res.status(400).json({ message: built.message });
+        const nomorSpm = paddedNomorSpm(dry);
+        const spm = spmDigits(nomorSpm) || "0";
+        const year = getRequestYear(req);
+        const saved = await queuePembayaranBpFinance(spreadsheetId, async () => {
+            const { data } = await readRange(sheets, spreadsheetId, `'${sheetName}'!C${PEMBAYARAN_BP_FIRST_ROW}:D`);
+            const rows = data.values || [];
+            const matches = rows.flatMap(([, value], index) => {
+                const existingSpm = String(value ?? "").replace(/\D/g, "").replace(/^0+(?=\d)/, "");
+                return existingSpm === spm
+                    ? [PEMBAYARAN_BP_FIRST_ROW + index] : [];
+            });
+            if (matches.length > 1) {
+                res.status(409).json({
+                    message: `Nomor SPM ${nomorSpm} sudah ada di beberapa baris. Periksa data ganda sebelum menyimpan.`,
+                });
+                return null;
+            }
 
-        const sheetId = await pembayaranBpSheetId(spreadsheetId, sheetName);
+            const [existingRow] = matches;
+            let current;
+            if (req.body.overrideRowNumber !== undefined) {
+                if (!existingRow || String(existingRow) !== req.body.overrideRowNumber || year !== req.body.overrideYear) {
+                    res.status(409).json({ message: "Data Pembayaran BP sudah berubah. Klik Simpan untuk memeriksa ulang." });
+                    return null;
+                }
+                current = await loadPembayaranBpRow(req, res, spreadsheetId, sheetName, existingRow, {
+                    nomorSpm: String(rows[existingRow - PEMBAYARAN_BP_FIRST_ROW][1]).trim(),
+                });
+                if (!current) return null;
+            } else if (existingRow) {
+                const details = await readRange(sheets, spreadsheetId, `'${sheetName}'!E${existingRow}:H${existingRow}`);
+                const [jenis, , unitKerja, nilaiSp2d] = details.data.values?.[0] || [];
+                res.status(409).json({
+                    code: "DUPLICATE_NOMOR_SPM",
+                    message: `Nomor SPM ${nomorSpm} sudah ada di Pembayaran BP.`,
+                    nomorSpm, rowNumber: existingRow, year,
+                    jenis: trimmed(jenis),
+                    unitKerja: trimmed(unitKerja),
+                    nilaiSp2d: trimmed(nilaiSp2d),
+                });
+                return null;
+            }
 
-        const { targetRow, warning } = await queuePembayaranBpFinance(spreadsheetId, async () => {
-            // The No formula counts column C, so the first row without one is ours
-            const column = await readRange(sheets, spreadsheetId, `'${sheetName}'!C${PEMBAYARAN_BP_FIRST_ROW}:C`);
-            const filled = (column.data.values || []).length;
-            const row = PEMBAYARAN_BP_FIRST_ROW + filled;
+            const links = await pembayaranBpLinks(req, res, nomorSpm, current?.links);
+            if (!links) return null;
+            const built = pembayaranBpCells(req.body, links, options);
+            if (!built.ok) {
+                res.status(400).json({ message: built.message });
+                return null;
+            }
+
+            const sheetId = await pembayaranBpSheetId(spreadsheetId, sheetName);
+            const row = existingRow ?? PEMBAYARAN_BP_FIRST_ROW + rows.length;
+            const runs = existingRow ? PEMBAYARAN_BP_RUNS_EDIT : PEMBAYARAN_BP_RUNS_CREATE;
 
             await withBackoff(() => sheets.spreadsheets.batchUpdate({
                 spreadsheetId,
                 requestBody: { requests: [
-                    ...(row > PEMBAYARAN_BP_FIRST_ROW ? pembayaranBpCopyRow(sheetId, PEMBAYARAN_BP_FIRST_ROW, row) : []),
-                    ...pembayaranBpWriteRequests(sheetId, row, PEMBAYARAN_BP_RUNS_CREATE, built.cells),
+                    ...(!existingRow && row > PEMBAYARAN_BP_FIRST_ROW
+                        ? pembayaranBpCopyRow(sheetId, PEMBAYARAN_BP_FIRST_ROW, row) : []),
+                    ...pembayaranBpWriteRequests(sheetId, row, runs, built.cells),
                 ]},
             }));
-            const warning = await syncSaktiDatesAfterPayment(req, paddedNomorSpm(built));
-            return { targetRow: row, warning };
+            const warning = await syncSaktiDatesAfterPayment(req, nomorSpm);
+            return { row, warning, replaced: Boolean(existingRow) };
         });
+        if (!saved) return;
         forgetPembayaranBpRows(spreadsheetId, sheetName);
 
-        return res.status(201).json({ message: "Data berhasil disimpan." + warning, rowNumber: targetRow });
+        const message = saved.replaced ? "Data berhasil ditimpa." : "Data berhasil disimpan.";
+        return res.status(saved.replaced ? 200 : 201).json({ message: message + saved.warning, rowNumber: saved.row });
     } catch (error) {
         console.error("Error in POST /bendahara/pembayaran-bp:", error);
         return res.status(500).json({ message: "Gagal menyimpan data Pembayaran BP." });

@@ -284,6 +284,10 @@ export default function PembayaranBp(props) {
                 </div>
             </div>
             {panel && <PembayaranBpForm mode={panel.mode} record={panel.record}
+                                        onSaved={message => {
+                                            showActionAlert("success", message);
+                                            fetchPembayaranBp(currentPage, rowsPerPage, bulan, filterSelect, cari, {quiet: true});
+                                        }}
                                         onClose={() => setPanel(null)}/>}
             {deleteTarget && <Popup type="delete" whenCancel={() => setDeleteTarget(null)} whenDel={handleDeleteRow}/>}
             {actionAlert && <PopupAlert isAlert={!!actionAlert} severity={actionAlert.severity} message={actionAlert.message}/>}

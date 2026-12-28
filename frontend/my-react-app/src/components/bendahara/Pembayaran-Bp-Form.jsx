@@ -1,8 +1,10 @@
 import { useContext, useEffect, useState } from 'react';
+import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
+import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
+import PropTypes from "prop-types";
 import apiClient from "../../lib/apiClient";
 import { BackgroundTaskContext } from "../../lib/BackgroundTasks";
 import LoadingAnimate from "../../ui/loading.jsx";
-import { SubmitButton } from "../../ui/buttons.jsx";
 
 const MAX_FILE_MB = 10;
 
@@ -45,6 +47,8 @@ export default function PembayaranBpForm(props) {
     const [files, setFiles] = useState({ buktiBayar: null, buktiBayarDepositPajak: null });
     const [fileError, setFileError] = useState("");
     const [formError, setFormError] = useState("");
+    const [isSaving, setIsSaving] = useState(false);
+    const [duplicate, setDuplicate] = useState(null);
 
     // The lists the sheet enforces, wider than the values already in use
     useEffect(() => {
@@ -113,9 +117,7 @@ export default function PembayaranBpForm(props) {
         saveDraft(formData, names);
     }
 
-    function handleSubmit(event) {
-        event.preventDefault();
-
+    function buildFormData() {
         const sendData = new FormData();
         Object.entries(formData).forEach(([key, value]) => sendData.append(key, value));
         Object.entries(files).forEach(([key, file]) => { if (file) sendData.append(key, file); });
@@ -126,17 +128,54 @@ export default function PembayaranBpForm(props) {
             sendData.append('expectedNo', record.no ?? "");
             sendData.append('expectedNomorSpm', record.nomorSpm ?? "");
         }
+        return sendData;
+    }
 
+    async function saveNewPayment(override) {
+        if (isSaving) return;
+        setIsSaving(true);
+        setFormError("");
+        setDuplicate(null);
+        try {
+            const sendData = buildFormData();
+            if (override) {
+                sendData.append("overrideRowNumber", override.rowNumber);
+                sendData.append("overrideYear", override.year);
+            }
+            const response = await apiClient.post('/bendahara/pembayaran-bp', sendData, {
+                headers: { 'Content-Type': 'multipart/form-data' },
+            });
+            clearDraft();
+            props.onSaved(response.data?.message);
+            props.onClose();
+        } catch (error) {
+            const data = error.response?.data;
+            if (error.response?.status === 409 && data?.code === "DUPLICATE_NOMOR_SPM") {
+                setDuplicate(data);
+            } else {
+                setFormError(data?.message || "Gagal menyimpan data Pembayaran BP. Coba lagi.");
+            }
+        } finally {
+            setIsSaving(false);
+        }
+    }
+
+    function handleSubmit(event) {
+        event.preventDefault();
+        if (!isEdit) {
+            if (!duplicate) saveNewPayment();
+            return;
+        }
+
+        const sendData = buildFormData();
         // Not awaited, so the panel closes at once and the user can carry on
         runTask({
             label: `SPM ${formData.nomorSpm}`,
             tag: "pembayaran-bp",
             run: async () => {
-                const response = isEdit
-                    ? await apiClient.patch('/bendahara/pembayaran-bp', sendData, {
-                        headers: { 'Content-Type': 'multipart/form-data' } })
-                    : await apiClient.post('/bendahara/pembayaran-bp', sendData, {
-                        headers: { 'Content-Type': 'multipart/form-data' } });
+                const response = await apiClient.patch('/bendahara/pembayaran-bp', sendData, {
+                    headers: { 'Content-Type': 'multipart/form-data' },
+                });
                 return response.data?.message;
             },
         });
@@ -156,14 +195,14 @@ export default function PembayaranBpForm(props) {
 
     return (
         <>
-            <div className="side-panel-backdrop" onClick={props.onClose}/>
+            <div className="side-panel-backdrop" onClick={isSaving ? undefined : props.onClose}/>
             <div className="side-panel">
-                <button type="button" className="side-panel-close" onClick={props.onClose}>&times;</button>
+                <button type="button" className="side-panel-close" onClick={props.onClose} disabled={isSaving}>&times;</button>
                 <h2 className="side-panel-title">{isEdit ? "Ubah Data" : "Tambah Data"} Pembayaran BP</h2>
 
                 {!options ? <LoadingAnimate/> :
                 <form className="pembayaran-bp-form" onSubmit={handleSubmit}>
-                    <div className="bp-form-fields">
+                    <fieldset className="bp-form-fields bp-form-fieldset" disabled={isSaving}>
                         <div className="bp-field">
                             <label htmlFor="tanggalSp2d">Tanggal SP2D</label>
                             <input type="date" id="tanggalSp2d" name="tanggalSp2d" className="type-btn"
@@ -268,21 +307,63 @@ export default function PembayaranBpForm(props) {
                                     Pilih ulang {pendingFileNames.buktiBayarDepositPajak}.
                                 </span>}
                         </div>
-                    </div>
+                    </fieldset>
 
                     <div className="bp-form-footer">
-                        {(fileError || formError) &&
-                            <span className="dokumen-gaji-file-error">{fileError || formError}</span>}
+                        {(formError || fileError) &&
+                            <span className="dokumen-gaji-file-error" role="alert">{formError || fileError}</span>}
 
-                        {/* Native submit so the browser runs the required checks;
-                            SubmitButton renders type="button" and would skip them */}
                         <div className="form-submit">
-                            <input type="submit" value={isEdit ? "Simpan Perubahan" : "Simpan"} name="submit-pembayaran-bp"/>
-                            <SubmitButton value="Batal" name="batal-pembayaran-bp" onClick={handleCancel}/>
+                            <input type="submit" value={isSaving ? "Menyimpan…" : isEdit ? "Simpan Perubahan" : "Simpan"}
+                                   name="submit-pembayaran-bp" disabled={isSaving}/>
+                            <input type="button" value="Batal" name="batal-pembayaran-bp"
+                                   onClick={handleCancel} disabled={isSaving}/>
                         </div>
                     </div>
                 </form>}
             </div>
+            <Dialog open={Boolean(duplicate)} onClose={() => setDuplicate(null)} fullWidth maxWidth="xs"
+                    classes={{ paper: "fa-detail-dialog bp-duplicate-dialog" }}
+                    aria-labelledby="bp-duplicate-title" aria-describedby="bp-duplicate-description bp-duplicate-record">
+                <div className="fa-detail-heading">
+                    <span className="fa-detail-heading-icon"><WarningAmberOutlinedIcon /></span>
+                    <div className="fa-detail-heading-text">
+                        <DialogTitle id="bp-duplicate-title">Nomor SPM sudah ada</DialogTitle>
+                        <p id="bp-duplicate-description">Timpa data Pembayaran BP yang ada dengan isian ini?</p>
+                    </div>
+                </div>
+                <DialogContent dividers>
+                    <dl className="bp-duplicate-record" id="bp-duplicate-record">
+                        <div>
+                            <dt>Nomor SPM</dt>
+                            <dd>{duplicate?.nomorSpm}</dd>
+                        </div>
+                        <div>
+                            <dt>Jenis</dt>
+                            <dd>{duplicate?.jenis || "—"}</dd>
+                        </div>
+                        <div>
+                            <dt>Unit Kerja</dt>
+                            <dd>{duplicate?.unitKerja || "—"}</dd>
+                        </div>
+                        <div>
+                            <dt>Nilai SP2D</dt>
+                            <dd>{duplicate?.nilaiSp2d || "—"}</dd>
+                        </div>
+                    </dl>
+                </DialogContent>
+                <DialogActions>
+                    <Button color="inherit" onClick={handleCancel} autoFocus>Batal</Button>
+                    <Button variant="contained" disableElevation onClick={() => saveNewPayment(duplicate)}>Timpa Data</Button>
+                </DialogActions>
+            </Dialog>
         </>
     );
 }
+
+PembayaranBpForm.propTypes = {
+    mode: PropTypes.oneOf(["buat", "edit"]).isRequired,
+    record: PropTypes.object,
+    onSaved: PropTypes.func.isRequired,
+    onClose: PropTypes.func.isRequired,
+};

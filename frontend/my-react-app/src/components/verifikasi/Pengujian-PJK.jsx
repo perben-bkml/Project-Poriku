@@ -6,6 +6,7 @@ import { adminPengubahHead, pjkHeadData, pjkHeadDataMulai, formatNomorSpp, spmKe
 import { userSatkerNames } from "./head-data.js";
 import { unduhExcel, selAngka, selTeks } from "../../lib/excel.js";
 import { PopupAlert } from "../../ui/Popup.jsx";
+import SinkronSp2dPjk from "./Sinkron-SP2D-PJK.jsx";
 
 // Column indices on 'Write Antrian Verif'; 18 is the source id the backend appends past R
 // Rows are already in hand, so the filters run locally and cost no additional Sheets read
@@ -316,6 +317,7 @@ function PengujianPJK(props) {
     // Rendered by both the table card and the empty card, so the actions never vanish
     const aksi = (
         <div className="wide-card-actions">
+            {active.id === "sudah-verifikasi" && <SinkronSp2dPjk onSaved={() => fetchPjk({quiet: true})} />}
             {active.unduh &&
                 <input className="btn-aksi btn-aksi-wide" type="button"
                        value={isExporting ? "Menyiapkan..." : "Unduh Excel"}

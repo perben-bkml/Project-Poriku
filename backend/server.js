@@ -18,6 +18,7 @@ import { createHash, randomInt } from 'node:crypto';
 import {AKSI_BP_LOG_SHEET, AKSI_BP_LOG_HEAD, aksiBpError, aksiBpSource,
     aksiLegacyGroups, parseAksiBpLog, planAksiBp, aksiBpLogRequests, aksiBpMoveLog} from './lib/aksiPembayaranBp.js';
 import { pjkSpmFromSpp, missingPjkSpmWrites } from './lib/pjkSpm.js';
+import { planSaktiPjkDates } from './lib/saktiPjk.js';
 import { parseSaktiDrpp, readSaktiLink, writeSaktiLink, saktiAmount, saktiDrppDocument, saktiDrppKey,
     indexSaktiPayments, saktiNumberComparison, saktiPaymentDate, saktiSpmKey, saktiSpmKeys } from './lib/saktiDrpp.js';
 import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetailQuery,
@@ -179,6 +180,7 @@ const ROUTE_ROLES = {
 
     // Pengujian PJK, Kelola PJK, Form Verifikasi
     "GET /verifikasi/pengujian-pjk": ADMIN,
+    "POST /verifikasi/pengujian-pjk/sinkron-sakti": ADMIN,
     "GET /verifikasi/cek-drpp": ADMIN,
     "GET /verifikasi/hasil-verif/pending": USER_ADMIN,
     "POST /verifikasi/aksi-pjk": ADMIN,
@@ -4710,6 +4712,72 @@ app.get("/verifikasi/pengujian-pjk", async (req, res) => {
         res.status(500).json({ error: "Failed to fetch data." });
     }
 })
+
+app.post("/verifikasi/pengujian-pjk/sinkron-sakti", async (req, res) => {
+    try {
+        const { source, token, replace = [] } = req.body || {};
+        if (!Array.isArray(source) || !source.length || source.length > 1000 || source.some(item =>
+            !Number.isSafeInteger(item?.row) || item.row < 1 || typeof item.spp !== "string" || item.spp.length > 80
+            || typeof item.date !== "string" || item.date.length > 80)
+            || new Set(source.map(item => item.row)).size !== source.length) {
+            throw aksiBpError("Pilih hingga 1.000 baris data dari tabel Monitoring SPP SAKTI.");
+        }
+        if (!Array.isArray(replace) || replace.some(key => typeof key !== "string") || replace.length > 1000) {
+            throw aksiBpError("Pilihan penggantian tanggal tidak valid.");
+        }
+        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const { antrianSheet, pjk, deadlineColumn, adminPengubahColumn } = AJUAN_FLOWS.verif;
+        const saved = token !== undefined;
+        const run = async () => {
+            const { data } = await readRange(sheets, spreadsheetId, `'${antrianSheet}'!A3:R`,
+                { valueRenderOption: "UNFORMATTED_VALUE" });
+            const targets = (data.values || []).flatMap((row, index) => {
+                if (!filled(row[0])) return [];
+                const current = row[PJK_COLUMN.tanggalSp2d];
+                return [{
+                    row: index + 3, id: trimmed(row[0]), name: trimmed(row[2]), unit: trimmed(row[8]),
+                    numbers: trimmed(row[PJK_COLUMN.spm]) || pjkSpmFromSpp(row[PJK_COLUMN.spp]),
+                    current: periodDate(toIsoDate(current)) || trimmed(current),
+                    verified: pjkSudahVerifikasi(row), repair: pjkNeedsCorrection(row),
+                }];
+            });
+            const results = planSaktiPjkDates(source, targets);
+            const revision = createHash("sha256").update(JSON.stringify([getRequestYear(req), spreadsheetId, source, results])).digest("hex");
+            if (saved && revision !== token) {
+                throw aksiBpError("Data berubah. Buat pratinjau baru sebelum menyimpan.", 409);
+            }
+            let updated = 0;
+            if (saved) {
+                const conflicts = new Set(results.filter(row => row.status === "conflict").map(row => row.key));
+                if (replace.some(key => !conflicts.has(key))) throw aksiBpError("Pilihan tanggal sudah berubah.", 409);
+                const approved = new Set(replace);
+                const writes = [];
+                const write = (column, row, value) => writes.push({ range: `'${antrianSheet}'!${column}${row}`, values: [[value]] });
+                for (const result of results) {
+                    if (result.status === "conflict" && !approved.has(result.key)) result.status = "kept";
+                    if (!["ready", "conflict"].includes(result.status)) continue;
+                    write(pjk.tanggalSp2d, result.row, result.date);
+                    if (result.repair) write(deadlineColumn, result.row, pjkRepairDeadline(result.date));
+                    if (filled(req.viewer?.name)) write(adminPengubahColumn, result.row, req.viewer.name);
+                    result.status = "saved";
+                    updated++;
+                }
+                if (writes.length) {
+                    await ensurePjkMonitorColumns(spreadsheetId);
+                    await writeRanges(sheets, spreadsheetId, writes, "RAW");
+                    forgetPjkDrppSheets(spreadsheetId);
+                }
+            }
+            return { rows: results, token: revision, saved, updated };
+        };
+        res.json(await (saved ? queueDrppWrite(req, run) : run()));
+    } catch (error) {
+        if (!error.statusCode) console.error("Sinkronisasi SP2D PJK:", error);
+        res.status(error.statusCode || 500).json({
+            message: error.statusCode ? error.message : "Gagal menyinkronkan Tanggal SP2D dari SAKTI.",
+        });
+    }
+});
 
 const PJK_DRPP_SHEETS_TTL_MS = 15_000;
 const pjkDrppSheetsKey = spreadsheetId => `pjk-drpp-sheets|${spreadsheetId}`;

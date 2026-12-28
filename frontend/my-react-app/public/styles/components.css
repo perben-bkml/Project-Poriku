@@ -36,14 +36,10 @@
     grid-template-rows: 90px 1fr;
 }
 
-/* Let both filter rows wrap without overlapping the table. */
+/* Keep wrapping filters above the table and wide columns inside the table scroller. */
 .pengajuan.pengajuan-layanan,
 .pengajuan.pengajuan-daftar {
     grid-template-rows: auto 1fr;
-}
-
-/* Keep wide Daftar columns inside the table scroller instead of sizing the card grid. */
-.pengajuan.pengajuan-daftar {
     grid-template-columns: minmax(0, 1fr);
 }
 
@@ -3362,8 +3358,6 @@ input[type="number"]::-webkit-inner-spin-button {
     margin-left: 0;
 }
 
-/* Cari takes a line of its own: it is the only control here anyone types into, and sharing a
-   row with two selects and two buttons left it too narrow to hold a name. */
 .bar-cari.lg-filter {
     flex-direction: column;
     align-items: stretch;
@@ -3377,9 +3371,22 @@ input[type="number"]::-webkit-inner-spin-button {
     gap: 10px 14px;
 }
 
-/* .type-btn is 230px, sized for a unit kerja name; on its own line the search box can hold
-   the whole of what people paste into it */
+.lg-filter-field {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    max-width: 100%;
+    gap: 8px;
+}
+
+.lg-filter-field .type-btn {
+    box-sizing: border-box;
+    width: 185px;
+    min-width: 0;
+}
+
 .lg-cari {
+    box-sizing: border-box;
     width: 320px;
     max-width: 100%;
 }
@@ -3393,12 +3400,12 @@ input[type="number"]::-webkit-inner-spin-button {
     justify-content: center;
     gap: 6px;
     width: auto;
+    max-width: 100%;
     height: auto;
     min-height: 30px;
     padding: 4px 16px;
     font-size: 0.95rem;
     line-height: 1.2;
-    white-space: nowrap;
     cursor: pointer;
 }
 

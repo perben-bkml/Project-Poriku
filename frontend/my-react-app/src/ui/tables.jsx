@@ -1596,8 +1596,10 @@ TableDaftarPengajuan.propTypes = {
 // screen, so the rest live in the dropdown. Records arrive as named objects straight from
 // GET /layanan-gaji/antrian, not as positional arrays - there is no canonical row shape
 // here to index against, and the keys are the sheet's own column meanings.
-// toggle, No., Nama Lengkap, Jenis Permintaan, Status, Status E-mail, Petugas, Aksi
-const LAYANAN_GAJI_COLUMN_COUNT = 8;
+const LAYANAN_GAJI_COLUMN_COUNT = 9;
+const waktuBalasanGaji = new Intl.DateTimeFormat("id-ID", {
+    dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Jakarta",
+});
 
 const LayananGajiRow = memo(function LayananGajiRow({ row, onUnggah, onKirimUlang, onUbahEmail, onHapus, sibuk }) {
     const [open, setOpen] = useState(false);
@@ -1605,6 +1607,7 @@ const LayananGajiRow = memo(function LayananGajiRow({ row, onUnggah, onKirimUlan
     const [emailBaru, setEmailBaru] = useState(null);
     const status = layananGajiStatusStyle(row.status);
     const email = layananGajiEmailStyle(row.statusEmail);
+    const balasan = row.balasanEmail;
     // Disabled rather than hidden: the button is the obvious next move after a bounce, so it
     // has to say why it cannot be used instead of quietly disappearing
     const alamatGagal = row.statusEmail === layananGajiEmailGagal;
@@ -1633,6 +1636,12 @@ const LayananGajiRow = memo(function LayananGajiRow({ row, onUnggah, onKirimUlan
                             {row.statusEmail}
                         </span>
                         : dash("")}
+                </td>
+                <td>
+                    {balasan ? <Button size="small" variant="outlined" aria-expanded={open}
+                        sx={{textTransform: "none", whiteSpace: "nowrap"}} onClick={() => setOpen(value => !value)}>
+                        Ada Balasan
+                    </Button> : balasan === null ? "Tidak Ada" : dash("")}
                 </td>
                 <td>{dash(row.petugas)}</td>
                 <td>
@@ -1709,6 +1718,15 @@ const LayananGajiRow = memo(function LayananGajiRow({ row, onUnggah, onKirimUlan
                                     </div>
                                 ))}
                             </dl>
+                            {balasan && (
+                                <div className="dp-detail-notes">
+                                    <strong>Balasan E-mail Terakhir</strong>
+                                    <p>{waktuBalasanGaji.format(new Date(balasan.receivedAt))} WIB</p>
+                                    {balasan.preview && <p>{balasan.preview}</p>}
+                                    <a href={`https://mail.google.com/mail/#all/${encodeURIComponent(balasan.threadId)}`}
+                                        target="_blank" rel="noopener noreferrer">Buka Percakapan di Gmail</a>
+                                </div>
+                            )}
                             <div className="dp-detail-files">
                                 {row.lampiran.length === 0
                                     ? <DaftarBerkas label="Lampiran File" url="" />
@@ -1760,6 +1778,7 @@ export function TableLayananGaji({ rows, loading, page, totalPages, rowsPerPage,
                             <th>Jenis Permintaan</th>
                             <th>Status</th>
                             <th>Status E-mail</th>
+                            <th>Balasan E-mail</th>
                             <th>Petugas</th>
                             <th className="dp-th-right">Aksi</th>
                         </tr>

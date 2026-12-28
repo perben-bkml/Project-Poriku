@@ -32,6 +32,7 @@ import { cachedRequest } from './lib/requestCache.js';
 import { appendNumberedSheetRows, renumberSheetRows } from './lib/sheetRowNumbers.js';
 import { indexKkpCodeNumbers, nextKkpCode } from './lib/kkpCodes.js';
 import { getFormattedDate } from './lib/jakartaDate.js';
+import { createLayananGajiReplies, replyRequestKey, REPLY_REFERENCE_HEADER } from './lib/layananGajiReplies.js';
 
 
 // Initialize tools
@@ -236,6 +237,7 @@ const ROUTE_ROLES = {
     "POST /layanan-gaji/kirim-ulang": GAJI,
     "PATCH /layanan-gaji/email": GAJI,
     "POST /layanan-gaji/periksa-email": GAJI,
+    "POST /layanan-gaji/periksa-balasan": GAJI,
     "DELETE /layanan-gaji/antrian": GAJI,
     "PATCH /layanan-gaji/pengaturan": GAJI,
 
@@ -10431,11 +10433,12 @@ const kepalaUtf8 = (teks) => /^[\x20-\x7E]*$/.test(teks) ? teks
     : `=?UTF-8?B?${Buffer.from(teks, "utf8").toString("base64")}?=`;
 const potongBase64 = (data) => data.toString("base64").replace(/(.{76})/g, "$1\r\n");
 
-function susunSurat({ dari, ke, subjek, teks, lampiran }) {
+function susunSurat({ dari, ke, subjek, teks, lampiran, referensi }) {
     const kepala = [
         ...(dari ? [`From: ${kepalaUtf8(EMAIL_NAMA_PENGIRIM)} <${dari}>`] : []),
         `To: ${ke}`,
         `Subject: ${kepalaUtf8(subjek)}`,
+        `${REPLY_REFERENCE_HEADER}: ${referensi}`,
         "MIME-Version: 1.0",
     ];
     const badan = [
@@ -10502,7 +10505,8 @@ async function domainMenerimaSurat(email) {
 // checked here where the reason can be said plainly. Per file, multer already caps at 10 MB.
 const EMAIL_BATAS_TOTAL = 20 * 1024 * 1024;
 
-async function kirimSurat({ ke, subjek, teks, lampiran }, domainDiperiksa) {
+async function kirimSurat(surat, domainDiperiksa) {
+    const {ke, lampiran} = surat;
     if (!await ensureGajiDriveReady()) throw new Error("Akun pengirim e-mail belum terhubung.");
     const total = (lampiran || []).reduce((jumlah, item) => jumlah + item.isi.length, 0);
     if (total > EMAIL_BATAS_TOTAL) {
@@ -10512,7 +10516,7 @@ async function kirimSurat({ ke, subjek, teks, lampiran }, domainDiperiksa) {
     // Checked here rather than only on the public form, so an address corrected by hand or a
     // domain that has since lapsed is caught before a send that could only bounce
     if (!domainDiperiksa && !await domainMenerimaSurat(ke)) throw new Error(`Domain alamat "${ke}" tidak menerima e-mail.`);
-    const mime = susunSurat({ dari: EMAIL_ALAMAT_PENGIRIM, ke, subjek, teks, lampiran });
+    const mime = susunSurat({ ...surat, dari: EMAIL_ALAMAT_PENGIRIM });
     // media upload, not a raw request body: a 10 MB attachment is base64 past the cap for a
     // plain JSON send, and the failure mode there is a 413 rather than anything readable
     await dalamBatas(gmailGaji.users.messages.send({
@@ -10542,8 +10546,9 @@ async function cobaKirimSurat(surat, { domainDiperiksa = false } = {}) {
 const TANDA_TANGAN = "Jika ada pertanyaan lebih lanjut, Anda dapat membalas e-mail ini.\n\n"
     + "Hormat kami,\nBagian Keuangan\nBadan Keamanan Laut Republik Indonesia";
 
-const suratAntrian = (baris) => ({
+const suratAntrian = (spreadsheetId, baris) => ({
     ke: baris.email,
+    referensi: replyRequestKey(spreadsheetId, baris),
     subjek: `[Pelayanan Gaji] Permintaan ${baris.jenisPermintaan} - Nomor Antrian ${baris.no}`,
     teks: `Yth. ${baris.namaLengkap},\n\n`
         + "Permintaan dokumen Anda telah kami terima dan sedang diproses.\n\n"
@@ -10559,8 +10564,9 @@ const suratAntrian = (baris) => ({
 
 // lampiran is what this message carries, which after a partial upload is not everything the
 // permintaan asked for - so the list names the documents actually attached, not the jenis.
-const suratDokumen = (record, lampiran) => ({
+const suratDokumen = (spreadsheetId, record, lampiran) => ({
     ke: record.email,
+    referensi: replyRequestKey(spreadsheetId, record),
     subjek: `[Pelayanan Gaji] Dokumen Gaji - Nomor Antrian ${record.no}`,
     teks: `Yth. ${record.namaLengkap},\n\n`
         + "Dokumen yang Anda minta telah selesai diproses dan terlampir pada surat elektronik ini.\n\n"
@@ -10741,6 +10747,49 @@ const bacaLayananGaji = (spreadsheetId) => cached(layananGajiRowsKey(spreadsheet
     () => readLayananGajiRecords(spreadsheetId), PEMBAYARAN_BP_SEARCH_TTL_MS);
 const forgetLayananGajiRows = (spreadsheetId) => backendRequestCache.delete(layananGajiRowsKey(spreadsheetId));
 
+const balasanLayananGaji = createLayananGajiReplies({
+    sql,
+    async getGmail() {
+        if (!await ensureGajiDriveReady()) throw new Error("Akun e-mail Layanan Gaji belum terhubung.");
+        return gmailGaji;
+    },
+    async loadRecords() {
+        const spreadsheetIds = [...new Set(Object.keys(process.env)
+            .filter(key => /^SPREADSHEET_ID_LAYANAN_GAJI(?:_\d{4})?$/.test(key))
+            .map(key => process.env[key]).filter(Boolean))];
+        const rows = await Promise.all(spreadsheetIds.map(async spreadsheetId =>
+            (await bacaLayananGaji(spreadsheetId)).map(record => ({spreadsheetId, record}))));
+        return rows.flat();
+    },
+});
+
+async function denganBalasanLayananGaji(spreadsheetId, baris) {
+    try {
+        return await balasanLayananGaji.read(spreadsheetId, baris);
+    } catch (error) {
+        console.error("Gagal memuat balasan e-mail Layanan Gaji:", error.message);
+        return baris;
+    }
+}
+
+app.post("/layanan-gaji/periksa-balasan", async (req, res) => {
+    try {
+        const spreadsheetId = layananGajiSpreadsheet(req, res);
+        if (!spreadsheetId) return;
+
+        const result = await balasanLayananGaji.check({spreadsheetId});
+        if (!result) return res.status(409).json({message: "Balasan e-mail sedang diperiksa. Coba lagi sebentar."});
+        const baris = await bacaLayananGaji(spreadsheetId);
+        return res.status(200).json({
+            message: result.changed ? `${result.changed} permintaan memiliki balasan baru.` : "Belum ada balasan e-mail baru.",
+            data: await balasanLayananGaji.read(spreadsheetId, baris),
+        });
+    } catch (error) {
+        console.error("Gagal memeriksa balasan e-mail Layanan Gaji:", error.message);
+        return res.status(502).json({message: "Gagal memeriksa balasan e-mail. Coba lagi nanti."});
+    }
+});
+
 // --- Layanan Gaji: pantulan ---------------------------------------------------------
 // A send reports that Gmail accepted the message, never that it arrived; a mailbox that does
 // not exist answers minutes later with a bounce into the sender's own inbox. So delivery is
@@ -10860,7 +10909,7 @@ app.post("/layanan-gaji/periksa-email", async (req, res) => {
             message: baru > 0
                 ? `${baru} alamat e-mail ditandai tidak aktif.`
                 : "Belum ada pantulan baru. Coba lagi beberapa menit lagi.",
-            data: baris,
+            data: await denganBalasanLayananGaji(spreadsheetId, baris),
         });
     } catch (error) {
         console.error("Error in POST /layanan-gaji/periksa-email:", error);
@@ -11040,7 +11089,7 @@ app.get("/layanan-gaji/antrian", async (req, res) => {
         // Mutates baris in place when it finds one, so the response already carries the
         // correction that was just written rather than showing it a request later
         await sapuPantulan(spreadsheetId, baris);
-        return res.status(200).json({ data: baris });
+        return res.status(200).json({ data: await denganBalasanLayananGaji(spreadsheetId, baris) });
     } catch (error) {
         console.error("Error in GET /layanan-gaji/antrian:", error);
         return res.status(500).json({ message: "Gagal memuat antrian Layanan Gaji." });
@@ -11147,7 +11196,7 @@ app.post("/layanan-gaji/lampiran", handleSlipGajiUpload, async (req, res) => {
             ? { berhasil: false, pesan: LAYANAN_GAJI_ALAMAT_GAGAL }
             : baru.length === 0
                 ? { berhasil: true, pesan: "" }
-                : await cobaKirimSurat(suratDokumen(record, baru));
+                : await cobaKirimSurat(suratDokumen(spreadsheetId, record, baru));
 
         // Selesai only once every jenis the pemohon asked for has a file against it: with
         // several documents in one permintaan, one upload is rarely the whole job.
@@ -11329,7 +11378,7 @@ app.post("/layanan-gaji/kirim-ulang", async (req, res) => {
         }
 
         const petugas = trimmed(record.petugas) || trimmed(req.viewer?.name);
-        const surat = await cobaKirimSurat(suratDokumen(record, lampiran));
+        const surat = await cobaKirimSurat(suratDokumen(spreadsheetId, record, lampiran));
         const lengkap = record.daftarJenis.every(jenis => berkasUntukJenis(record.lampiran, jenis));
         const status = !surat.berhasil ? LAYANAN_GAJI_GAGAL_EMAIL
             : lengkap ? LAYANAN_GAJI_SELESAI : LAYANAN_GAJI_PROSES;
@@ -11461,7 +11510,7 @@ app.post("/layanan-gaji/form", async (req, res) => {
             // Mailed before the row is written, not after, so the outcome lands in the same
             // write as the permintaan itself - one Sheets write per submission rather than two,
             // and the row never briefly claims an e-mail that had not been attempted.
-            const surat = await cobaKirimSurat(suratAntrian(baris), { domainDiperiksa: true });
+            const surat = await cobaKirimSurat(suratAntrian(spreadsheetId, baris), { domainDiperiksa: true });
             baris.statusEmail = surat.berhasil ? LAYANAN_GAJI_EMAIL_AKTIF : LAYANAN_GAJI_EMAIL_MATI;
             baris.keterangan = surat.pesan;
 
@@ -11493,4 +11542,5 @@ app.post("/layanan-gaji/form", async (req, res) => {
 // Ports
 app.listen(3000, () => {
     console.log("Server is live on port 3000!")
+    balasanLayananGaji.schedule();
 })

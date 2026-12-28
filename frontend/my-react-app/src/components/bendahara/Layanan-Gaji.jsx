@@ -4,6 +4,7 @@ import Popup, {PopupAlert} from "../../ui/Popup.jsx";
 import {TableLayananGaji} from "../../ui/tables.jsx";
 import {layananGajiStatus, monthNames, rowsPerPageOptions} from "./head-data.js";
 import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
+import ReplyIcon from "@mui/icons-material/Reply";
 import UnggahLampiranGaji from "./Unggah-Lampiran-Gaji.jsx";
 import Switch from "@mui/material/Switch";
 
@@ -31,6 +32,7 @@ export default function LayananGaji() {
     const [barisPerHalaman, setBarisPerHalaman] = useState(rowsPerPageOptions[0]);
     const [barisSibuk, setBarisSibuk] = useState(null);
     const [memeriksa, setMemeriksa] = useState(false);
+    const [memeriksaBalasan, setMemeriksaBalasan] = useState(false);
     const [hapusTarget, setHapusTarget] = useState(null);
     const [unggahTarget, setUnggahTarget] = useState(null);
     // Which system /layanan-gaji is serving. null until known, so the switch cannot flash the
@@ -187,6 +189,19 @@ export default function LayananGaji() {
         }
     }, [showAlert]);
 
+    const periksaBalasan = useCallback(async () => {
+        setMemeriksaBalasan(true);
+        try {
+            const {data} = await apiClient.post("/layanan-gaji/periksa-balasan", {});
+            setBaris(data.data || []);
+            showAlert(data.message, "success");
+        } catch (error) {
+            showAlert(error.response?.data?.message || "Gagal memeriksa balasan e-mail.", "error");
+        } finally {
+            setMemeriksaBalasan(false);
+        }
+    }, [showAlert]);
+
     const hapus = useCallback(async () => {
         const row = hapusTarget;
         setHapusTarget(null);
@@ -226,27 +241,39 @@ export default function LayananGaji() {
                                onChange={event => setCari(event.target.value)} />
                     </div>
                     <div className="lg-filter-baris">
-                    <label htmlFor="filter-status-layanan">Status</label>
-                    <select id="filter-status-layanan" className="type-btn" value={status}
-                            onChange={event => setStatus(event.target.value)}>
-                        <option value="">Semua Status</option>
-                        {layananGajiStatus.map(item => <option key={item} value={item}>{item}</option>)}
-                    </select>
-                    <label htmlFor="filter-bulan-layanan">Bulan</label>
-                    <select id="filter-bulan-layanan" className="type-btn" value={bulan}
-                            onChange={event => setBulan(event.target.value)}>
-                        <option value="">Semua Bulan</option>
-                        {monthNames.filter(item => item.value).map(item =>
-                            <option key={item.value} value={item.value}>{item.title}</option>)}
-                    </select>
-                    {(cari || status || bulan) &&
-                        <button className="spm-button" type="button"
-                                onClick={() => { setCari(""); setStatus(""); setBulan(""); }}>Reset</button>}
-                    <button className="spm-button lg-periksa" type="button"
-                            disabled={memeriksa || isLoading} onClick={periksaEmail}>
-                        <MarkEmailReadIcon fontSize="small" />
-                        {memeriksa ? "Memeriksa…" : "Periksa Status E-mail"}
-                    </button>
+                        <div className="lg-filter-field">
+                            <label htmlFor="filter-status-layanan">Status</label>
+                            <select id="filter-status-layanan" className="type-btn" value={status}
+                                    onChange={event => setStatus(event.target.value)}>
+                                <option value="">Semua Status</option>
+                                {layananGajiStatus.map(item => <option key={item} value={item}>{item}</option>)}
+                            </select>
+                        </div>
+                        <div className="lg-filter-field">
+                            <label htmlFor="filter-bulan-layanan">Bulan</label>
+                            <select id="filter-bulan-layanan" className="type-btn" value={bulan}
+                                    onChange={event => setBulan(event.target.value)}>
+                                <option value="">Semua Bulan</option>
+                                {monthNames.filter(item => item.value).map(item =>
+                                    <option key={item.value} value={item.value}>{item.title}</option>)}
+                            </select>
+                        </div>
+                        {(cari || status || bulan) &&
+                            <button className="spm-button" type="button"
+                                    onClick={() => { setCari(""); setStatus(""); setBulan(""); }}>Reset</button>}
+                    </div>
+                    <br/>
+                    <div className="lg-filter-baris" role="group" aria-label="Pemeriksaan E-mail">
+                        <button className="spm-button lg-periksa" type="button"
+                                disabled={memeriksa || memeriksaBalasan || isLoading || barisSibuk !== null} onClick={periksaEmail}>
+                            <MarkEmailReadIcon fontSize="small" />
+                            {memeriksa ? "Memeriksa…" : "Periksa Status E-mail"}
+                        </button>
+                        <button className="spm-button lg-periksa" type="button"
+                                disabled={memeriksa || memeriksaBalasan || isLoading || barisSibuk !== null} onClick={periksaBalasan}>
+                            <ReplyIcon fontSize="small" />
+                            {memeriksaBalasan ? "Memeriksa Balasan…" : "Periksa Balasan E-mail"}
+                        </button>
                     </div>
                 </form>
             </div>

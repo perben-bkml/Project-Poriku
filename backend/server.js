@@ -10539,7 +10539,7 @@ async function cobaKirimSurat(surat, { domainDiperiksa = false } = {}) {
     }
 }
 
-const TANDA_TANGAN = "Mohon tidak membalas surat elektronik ini.\n\n"
+const TANDA_TANGAN = "Jika ada pertanyaan lebih lanjut, Anda dapat membalas e-mail ini.\n\n"
     + "Hormat kami,\nBagian Keuangan\nBadan Keamanan Laut Republik Indonesia";
 
 const suratAntrian = (baris) => ({
@@ -10559,16 +10559,13 @@ const suratAntrian = (baris) => ({
 
 // lampiran is what this message carries, which after a partial upload is not everything the
 // permintaan asked for - so the list names the documents actually attached, not the jenis.
-const suratDokumen = (record, petugas, lampiran) => ({
+const suratDokumen = (record, lampiran) => ({
     ke: record.email,
     subjek: `[Pelayanan Gaji] Dokumen Gaji - Nomor Antrian ${record.no}`,
     teks: `Yth. ${record.namaLengkap},\n\n`
         + "Dokumen yang Anda minta telah selesai diproses dan terlampir pada surat elektronik ini.\n\n"
         + `Nomor Antrian    : ${record.no}\n`
-        + `Berkas           : ${lampiran.map(item => item.nama).join("\n                   ")}\n`
-        + `Petugas          : ${petugas || "-"}\n\n`
-        + "Apabila terdapat kekeliruan pada dokumen tersebut, silakan hubungi Bagian Keuangan "
-        + "pada hari dan jam kerja dengan menyebutkan nomor antrian di atas.\n\n"
+        + `Berkas           : ${lampiran.map(item => item.nama).join("\n                   ")}\n\n`
         + TANDA_TANGAN,
     lampiran,
 });
@@ -11150,7 +11147,7 @@ app.post("/layanan-gaji/lampiran", handleSlipGajiUpload, async (req, res) => {
             ? { berhasil: false, pesan: LAYANAN_GAJI_ALAMAT_GAGAL }
             : baru.length === 0
                 ? { berhasil: true, pesan: "" }
-                : await cobaKirimSurat(suratDokumen(record, petugas, baru));
+                : await cobaKirimSurat(suratDokumen(record, baru));
 
         // Selesai only once every jenis the pemohon asked for has a file against it: with
         // several documents in one permintaan, one upload is rarely the whole job.
@@ -11332,7 +11329,7 @@ app.post("/layanan-gaji/kirim-ulang", async (req, res) => {
         }
 
         const petugas = trimmed(record.petugas) || trimmed(req.viewer?.name);
-        const surat = await cobaKirimSurat(suratDokumen(record, petugas, lampiran));
+        const surat = await cobaKirimSurat(suratDokumen(record, lampiran));
         const lengkap = record.daftarJenis.every(jenis => berkasUntukJenis(record.lampiran, jenis));
         const status = !surat.berhasil ? LAYANAN_GAJI_GAGAL_EMAIL
             : lengkap ? LAYANAN_GAJI_SELESAI : LAYANAN_GAJI_PROSES;

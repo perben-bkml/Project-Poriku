@@ -466,12 +466,12 @@ function AksiPengajuan(props) {
                         <div className="docs-sp2d-head">
                             <span className="docs-sp2d-icon">{tanggalSp2d ? "\u2713" : "!"}</span>
                             <label htmlFor="tanggalSp2d">Tanggal SP2D</label>
-                            <span className="docs-sp2d-badge">{tanggalSp2d ? "Sudah Diisi" : saktiManaged ? "Menunggu Pembayaran BP" : "Wajib Diisi"}</span>
+                            <span className="docs-sp2d-badge">{tanggalSp2d ? "Sudah Diisi" : saktiManaged ? "Menunggu Tanggal SP2D" : "Wajib Diisi"}</span>
                         </div>
                         <div className="docs-sp2d-body">
                             <input id="tanggalSp2d" className="type-btn" type="date" name="tanggalSp2d"
                                    value={tanggalSp2d} readOnly={saktiManaged} onChange={e => setTanggalSp2d(e.target.value)}/>
-                            <p className="docs-sp2d-hint">{saktiManaged ? "Tanggal SP2D disinkronkan dari Pembayaran BP."
+                            <p className="docs-sp2d-hint">{saktiManaged ? "Tanggal SP2D disinkronkan dari Pembayaran BP atau Pengujian PJK."
                                 : tanggalSp2d ? "Transaksi akan dicatat di Pembayaran BP."
                                 : "Tanpa Tanggal SP2D, transaksi tidak akan dicatat di Pembayaran BP."}</p>
                         </div>

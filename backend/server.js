@@ -2902,9 +2902,8 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
       try {
         const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
 
-        // The month picker only uses the completed buckets, which need no PJK mirror data.
         const dateRange = `'${gupFlow.antrianSheet}'!B:B`;
-        const mirrorRange = `'${AJUAN_FLOWS.verif.antrianSheet}'!B:${AJUAN_FLOWS.verif.pjk.kelengkapan}`;
+        const mirrorRange = `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.pjk.tanggalSp2d}`;
         const [dateRows, mirrors] = filterMonth
             ? [(await readRange(sheets, spreadsheetId, dateRange)).data.values]
             : (await readRanges(sheets, spreadsheetId, [dateRange, mirrorRange])).data.valueRanges.map(range => range.values);
@@ -2926,10 +2925,12 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
         const minRow = reversedRows.at(-1).rowIndex;
         const maxRow = reversedRows[0].rowIndex;
 
-        const batchGetResponse = await readRange(sheets, spreadsheetId,
-            `'${gupFlow.antrianSheet}'!A${minRow}:${gupFlow.adminPengubahColumn}${maxRow}`);
-
-        const allRowsData = batchGetResponse.data.values || [];
+        const rowRange = `'${gupFlow.antrianSheet}'!A${minRow}:${gupFlow.adminPengubahColumn}${maxRow}`;
+        const { data: { values = [] } } = await readRange(sheets, spreadsheetId, rowRange);
+        const offsets = reversedRows.map(({ rowIndex }) => rowIndex - minRow);
+        const allRowsData = await syncKelolaPjkDates(req, spreadsheetId, {
+            rows: values, offsets, minRow, rowRange, mirrorRange, mirrors,
+        });
 
         // Extract only the rows we need based on rowIndex
         let rowData = reversedRows.map(row => {
@@ -2954,7 +2955,7 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
         // PJK status of each mirror row, keyed the same way delete and edit pair them
         const pjkByKey = new Map();
         for (const row of mirrors || []) {
-            pjkByKey.set(mirrorRowKey(row[0], row[1]), [row[PJK_COLUMN.substansi - 1], row[PJK_COLUMN.kelengkapan - 1]]);
+            pjkByKey.set(mirrorRowKey(row[1], row[2]), [row[PJK_COLUMN.substansi], row[PJK_COLUMN.kelengkapan]]);
         }
 
         // Bendahara is done but the verifikator has not signed off yet. A row with no mirror
@@ -8824,6 +8825,74 @@ const saktiValue = (sheet, column, row, value) => ({ range: `${sheet}!${column}$
 const saktiStoredDate = value => periodDate(toIsoDate(value)) || trimmed(value);
 const saktiSpmsEqual = (left, right) => left.join(",") === right.join(",");
 
+function kelolaPjkDateTargets(rows, offsets, minRow) {
+    return offsets.flatMap(offset => {
+        const row = rows[offset] || [];
+        if (!filled(row[0]) || filled(row[17])
+            || !["Sudah Diterbitkan DRPP", ...STATUS_SUDAH_MAJU].includes(trimmed(row[7]))) return [];
+        const spms = saktiSpmKeys(row[10]);
+        const unit = normalizeSatker(row[11]);
+        return spms.length && unit ? [{ id: trimmed(row[0]), number: minRow + offset, spms, unit }] : [];
+    });
+}
+
+function indexKelolaPjkDates(rows) {
+    const distinct = new Map();
+    for (const row of rows.slice(2)) {
+        const rawDate = row[PJK_COLUMN.tanggalSp2d];
+        const unit = normalizeSatker(row[8]);
+        if (!filled(row[0]) || !unit || !filled(rawDate) || !pjkSudahVerifikasi(row)) continue;
+        const spms = saktiSpmKeys(trimmed(row[PJK_COLUMN.spm]) || pjkSpmFromSpp(row[PJK_COLUMN.spp]));
+        const date = periodDate(toIsoDate(rawDate));
+        for (const spm of spms) distinct.set(JSON.stringify([spm, unit, date]), { spm, unit, date });
+    }
+    return indexSaktiPayments(distinct.values());
+}
+
+function pjkDateConsistentWithBp(spms, unit, date, payments) {
+    const bpUnit = normalizeSatker(aksiUnitKerja(unit));
+    return !bpUnit || spms.every(spm => {
+        const payment = saktiPaymentDate([spm], bpUnit, payments);
+        return payment.status !== "review" && (!payment.date || payment.date === date);
+    });
+}
+
+async function syncKelolaPjkDates(req, spreadsheetId, { rows, offsets, minRow, rowRange, mirrorRange, mirrors }) {
+    const targets = kelolaPjkDateTargets(rows, offsets, minRow);
+    if (!targets.length) return rows;
+    const options = { valueRenderOption: "UNFORMATTED_VALUE" };
+    try {
+        const pjkRows = mirrors ?? (await readRange(sheets, spreadsheetId, mirrorRange, options)).data.values ?? [];
+        const pjkDates = indexKelolaPjkDates(pjkRows);
+        // Avoid taking the write lock unless a verified PJK row could supply a missing date.
+        if (!targets.some(({ spms, unit }) => saktiPaymentDate(spms, unit, pjkDates).date)) return rows;
+
+        return await queueDrppWrite(req, async () => {
+            const { data: { valueRanges } } = await readRanges(sheets, spreadsheetId, [rowRange, mirrorRange], options);
+            const [currentRows, currentPjk] = valueRanges.map(range => range.values || []);
+            const currentDates = indexKelolaPjkDates(currentPjk);
+            const targetIds = new Map(targets.map(({ number, id }) => [number, id]));
+            const matches = kelolaPjkDateTargets(currentRows, offsets, minRow).flatMap(target => {
+                if (targetIds.get(target.number) !== target.id) return [];
+                const { date } = saktiPaymentDate(target.spms, target.unit, currentDates);
+                return date ? [{ ...target, date }] : [];
+            });
+            if (matches.length) {
+                const payments = await readSaktiPayments(req);
+                const writes = matches.flatMap(({ number, spms, unit, date }) =>
+                    pjkDateConsistentWithBp(spms, unit, date, payments)
+                        ? [saktiValue(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.tanggalSp2dColumn, number, date)] : []);
+                if (writes.length) await writeRanges(sheets, spreadsheetId, writes);
+            }
+            // Read the formatted status again, including when another refresh synced it first.
+            return (await readRange(sheets, spreadsheetId, rowRange)).data.values || [];
+        });
+    } catch (error) {
+        console.error("Sinkronisasi Tanggal SP2D dari Pengujian PJK:", error);
+        return rows;
+    }
+}
+
 async function readSaktiPayments(req) {
     const bpId = getSpreadsheetId(req, "PEMBAYARAN_BP");
     if (!bpId) return new Map();
@@ -8911,18 +8980,19 @@ async function planSaktiImport(req, source) {
     }
 
     const payments = matchedByAjuan.size ? await readSaktiPayments(req) : new Map();
+    const pjkDates = indexKelolaPjkDates(mirrorRows);
     const mirrorIndex = matchedByAjuan.size > 1 ? indexMirrorAntrianRows(mirrorRows) : undefined;
     const plans = [...matchedByAjuan].map(([id, matches]) => {
         const { row, number } = ajuanById.get(id);
         return planSaktiAjuan({ id, row, number, matches, details: monitoringByAjuan.get(id),
-            year, mirrorRows, mirrorIndex, payments, adminName: req.viewer?.name });
+            year, mirrorRows, mirrorIndex, payments, pjkDates, adminName: req.viewer?.name });
     });
     const token = createHash("sha256").update(JSON.stringify({ year, spreadsheetId, results, plans })).digest("hex");
     return { spreadsheetId, results, plans, token,
         needsLinkColumn: !antrian.some(row => row.length > saktiLinkIndex) };
 }
 
-function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, mirrorIndex, payments, adminName }) {
+function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, mirrorIndex, payments, pjkDates, adminName }) {
     const mirrorMatches = findMirrorAntrianMatches(mirrorRows, row, mirrorIndex);
     const [mirror] = mirrorMatches;
     const mirrorRow = mirror && mirrorRows[mirror.row - 1];
@@ -8998,14 +9068,21 @@ function planSaktiAjuan({ id, row, number, matches, details, year, mirrorRows, m
     const nextLink = writeSaktiLink(spms, targetDate ?? link?.date ?? "");
     update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.saktiLinkColumn, number, row[saktiLinkIndex], nextLink);
     saktiDateWrites(writes, row, number, mirror, mirrorRows, targetDate, clearOwnedDate ? link.date : undefined);
+    const unit = normalizeSatker(row[11]);
+    const pjkDate = !previousDate && targetDate === undefined
+        ? saktiPaymentDate(spms, unit, pjkDates).date : undefined;
+    const usePjkDate = pjkDate && (!mirrorDate || mirrorDate === pjkDate)
+        && pjkDateConsistentWithBp(spms, unit, pjkDate, payments);
+    // The SAKTI link tracks dates managed by Pembayaran BP. A PJK date belongs only on the target row.
+    if (usePjkDate) saktiDateWrites(writes, row, number, null, mirrorRows, pjkDate);
     if (writes.length && adminName) {
         update(SAKTI_ANTRIAN, AJUAN_FLOWS.gup.adminPengubahColumn, number, row[21], adminName);
     }
     group.status = conflicts.length ? "conflict" : mainSpp === "equal" && mainSpm === "equal" ? "correct" : "update";
     group.numberStatus = { spp: mainSpp, spm: mainSpm };
     group.conflicts = conflicts;
-    group.date = clearOwnedDate && previousDate !== link.date ? previousDate : targetDate ?? previousDate;
-    group.dateReason = date.reason;
+    group.date = usePjkDate ? pjkDate : clearOwnedDate && previousDate !== link.date ? previousDate : targetDate ?? previousDate;
+    group.dateReason = usePjkDate ? "Tanggal SP2D dari Pengujian PJK." : date.reason;
     group.resetsDate = changesPayment && Boolean(previousDate || mirrorDate);
     group.changed = Boolean(writes.length);
     return { group, writes, currentState: { checks, previousDate, mirrorDate, link } };

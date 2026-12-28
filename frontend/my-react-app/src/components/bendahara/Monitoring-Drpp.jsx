@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
 //Import Components
 import LoadingAnimate from "../../ui/loading.jsx";
@@ -54,15 +55,15 @@ export default function MonitoringDrpp(props) {
     });
     const [totalPages, setTotalPages] = useState(0);
     // Server side paging, so a change here refetches rather than re-slicing
-    const [rowsPerPage, setRowsPerPage] = useState(rowsPerPageOptions[0]);
+    const [rowsPerPage, setRowsPerPage] = useMenuFilter("monitoring-drpp:rowsPerPage", rowsPerPageOptions[0]);
     const blok = Math.floor((currentPage - 1) / HALAMAN_PER_AMBIL);
     const [cardContent, setCardContent] = useState([0, 0, 0, 0, 0]);
     const [filterSelect, setFilterSelect] = useState(() => {
         const savedFilter = localStorage.getItem('monitoring-drpp-filter');
         return {...FILTER_KOSONG, ...(savedFilter ? JSON.parse(savedFilter) : {})};
     });
-    const [cariInput, setCariInput] = useState(CARI_KOSONG)
-    const [cariSelect, setCariSelect] = useState({});
+    const [cariInput, setCariInput] = useMenuFilter("monitoring-drpp:cariInput", CARI_KOSONG)
+    const [cariSelect, setCariSelect] = useMenuFilter("monitoring-drpp:cariSelect", {});
 
     //Fetch Data
     // The block is one oversized backend page: asking for page blok+1 at three times the

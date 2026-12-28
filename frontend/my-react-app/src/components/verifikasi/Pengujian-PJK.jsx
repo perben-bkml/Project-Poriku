@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from '../../lib/apiClient';
 import PropTypes from "prop-types";
 import { WideTableCard } from '../../ui/cards.jsx';
@@ -74,13 +75,13 @@ function PengujianPJK(props) {
     const [isLoading, setIsLoading] = useState(true);
     const [activeTitle, setActiveTitle] = useState(() => localStorage.getItem(TAB_KEY) || "");
     const [isExporting, setIsExporting] = useState(false);
-    const [cariInput, setCariInput] = useState("");
-    const [cariNomor, setCariNomor] = useState("");
-    const [unitKerja, setUnitKerja] = useState("");
-    const [jenis, setJenis] = useState("");
-    const [subjenis, setSubjenis] = useState("");
-    const [substansiFilter, setSubstansiFilter] = useState("");
-    const [kelengkapanFilter, setKelengkapanFilter] = useState("");
+    const [cariInput, setCariInput] = useMenuFilter("pengujian-pjk:cariInput", "");
+    const [cariNomor, setCariNomor] = useMenuFilter("pengujian-pjk:cariNomor", "");
+    const [unitKerja, setUnitKerja] = useMenuFilter("pengujian-pjk:unitKerja", "");
+    const [jenis, setJenis] = useMenuFilter("pengujian-pjk:jenis", "");
+    const [subjenis, setSubjenis] = useMenuFilter("pengujian-pjk:subjenis", "");
+    const [substansiFilter, setSubstansiFilter] = useMenuFilter("pengujian-pjk:substansiFilter", "");
+    const [kelengkapanFilter, setKelengkapanFilter] = useMenuFilter("pengujian-pjk:kelengkapanFilter", "");
     const [loadError, setLoadError] = useState("");
     const [buktiSetor, setBuktiSetor] = useState({});
     const [buktiSetorError, setBuktiSetorError] = useState("");

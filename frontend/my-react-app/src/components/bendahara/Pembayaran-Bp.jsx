@@ -1,4 +1,5 @@
 import {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import PropTypes from 'prop-types';
 import apiClient from "../../lib/apiClient";
 import {BackgroundTaskContext} from "../../lib/BackgroundTasks";
@@ -56,14 +57,14 @@ export default function PembayaranBp(props) {
         return () => observer.disconnect();
     }, []);
     const [isLoading, setIsLoading] = useState(true);
-    const [bulan, setBulan] = useState(() => JAKARTA_MONTH.format(new Date()));
+    const [bulan, setBulan] = useMenuFilter("pembayaran-bp:bulan", () => JAKARTA_MONTH.format(new Date()));
     const [filterSelect, setFilterSelect] = useState(() => {
         const saved = localStorage.getItem('pembayaran-bp-filter');
         // Spread over the defaults: a filter saved before this key existed lacks it
         return saved ? {...EMPTY_FILTER, ...JSON.parse(saved)} : EMPTY_FILTER;
     });
     const [adaBerkasKurang, setAdaBerkasKurang] = useState(false);
-    const [cariInput, setCariInput] = useState(() => localStorage.getItem('pembayaran-bp-cari') || "");
+    const [cariInput, setCariInput] = useMenuFilter("pembayaran-bp:cariInput", () => localStorage.getItem('pembayaran-bp-cari') || "");
     // null = closed, {mode, record} = open
     const [panel, setPanel] = useState(null);
     const [deleteTarget, setDeleteTarget] = useState(null);

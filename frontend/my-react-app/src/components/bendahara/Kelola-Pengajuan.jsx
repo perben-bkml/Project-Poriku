@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from '../../lib/apiClient';
 import { unduhExcel } from '../../lib/excel.js';
 //Import components
@@ -73,7 +74,7 @@ function ajuanHariIni(data) {
 function KelolaPengajuan(props) {
     const [data, setData] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
-    const [month, setMonth] = useState("");
+    const [month, setMonth] = useMenuFilter("kelola-pengajuan:month", "");
     const [monthResult, setMonthResult] = useState(null);
     const [retry, setRetry] = useState(0);
     const [selectedIds, setSelectedIds] = useState(new Set());

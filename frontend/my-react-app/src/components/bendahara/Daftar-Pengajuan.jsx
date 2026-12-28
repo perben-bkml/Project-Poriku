@@ -1,4 +1,5 @@
 import {useState, useEffect, useContext, useMemo, useCallback, useRef} from "react";
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
 // Import components
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
@@ -130,18 +131,18 @@ function DaftarPengajuan(props){
     const [antrianData, setAntrianData] = useState([]);
     const [pending, setPending] = useState(new Set());
     const [currentPage, setCurrentPage] = useState(props.userPagination || 1);
-    const [rowsPerPage, setRowsPerPage] = useState(rowsPerPageOptions[0]);
+    const [rowsPerPage, setRowsPerPage] = useMenuFilter("daftar-pengajuan:rowsPerPage", rowsPerPageOptions[0]);
     const [totalPages, setTotalPages] = useState(0);
     const [issueCounts, setIssueCounts] = useState({});
     const [pajakDetailKey, setPajakDetailKey] = useState(null);
-    const [filterSelect, setFilterSelect] = useState("")
-    const [cariInput, setCariInput] = useState("")
-    const [cariNomor, setCariNomor] = useState("")
-    const [unitKerja, setUnitKerja] = useState("")
-    const [jenis, setJenis] = useState("");
-    const [subjenis, setSubjenis] = useState("");
-    const [datePrefix, setDatePrefix] = useState("");
-    const [sort, setSort] = useState(null);
+    const [filterSelect, setFilterSelect] = useMenuFilter("daftar-pengajuan:filterSelect", "")
+    const [cariInput, setCariInput] = useMenuFilter("daftar-pengajuan:cariInput", "")
+    const [cariNomor, setCariNomor] = useMenuFilter("daftar-pengajuan:cariNomor", "")
+    const [unitKerja, setUnitKerja] = useMenuFilter("daftar-pengajuan:unitKerja", "")
+    const [jenis, setJenis] = useMenuFilter("daftar-pengajuan:jenis", "");
+    const [subjenis, setSubjenis] = useMenuFilter("daftar-pengajuan:subjenis", "");
+    const [datePrefix, setDatePrefix] = useMenuFilter("daftar-pengajuan:datePrefix", "");
+    const [sort, setSort] = useMenuFilter("daftar-pengajuan:sort", null);
     const [kategori, setKategori] = useState(() => {
         const saved = localStorage.getItem(TAB_KEY);
         return TABS.some(tab => tab.kategori === saved) ? saved : TABS[0].kategori;
@@ -310,7 +311,7 @@ function DaftarPengajuan(props){
             return current.direction === "asc" ? {column, direction: "desc"} : null;
         });
         setCurrentPage(1);
-    }, []);
+    }, [setSort]);
 
     const selectTab = useCallback((value) => {
         setPajakDetailKey(null);
@@ -320,12 +321,12 @@ function DaftarPengajuan(props){
         setSubjenis("");
         localStorage.setItem(TAB_KEY, value);
         setCurrentPage(1);
-    }, [kategori]);
+    }, [kategori, setJenis, setSort, setSubjenis]);
 
     const handleRowsPerPageChange = useCallback((value) => {
         setRowsPerPage(value);
         setCurrentPage(1); // the page count changes underneath, so an old page number is meaningless
-    }, []);
+    }, [setRowsPerPage]);
 
     const { invisible } = props;
     const openDetail = useCallback((row) => invisible("detail-pengajuan", row.passData)(), [invisible]);
@@ -408,13 +409,14 @@ function DaftarPengajuan(props){
                     </select>
                     {filterSelect && <label htmlFor="daftar-filter-date">Opsi Filter</label>}
                     {filterSelect === "month" &&
-                        <select id="daftar-filter-date" className="type-btn" onChange={handleFilterMonthChange}>
+                        <select id="daftar-filter-date" className="type-btn" value={datePrefix.slice(5)}
+                                onChange={handleFilterMonthChange}>
                             <option value="">Semua Bulan</option>
                             {monthNames.slice(1).map(month =>
                                 <option key={month.value} value={month.value}>{month.title}</option>)}
                         </select>}
                     {filterSelect === "date" &&
-                        <input id="daftar-filter-date" className="type-btn" type="date"
+                        <input id="daftar-filter-date" className="type-btn" type="date" value={datePrefix}
                                onChange={handleFilterInputChange} />}
                 </div>
                 <form className="bar-cari" onSubmit={cariSubmit}>

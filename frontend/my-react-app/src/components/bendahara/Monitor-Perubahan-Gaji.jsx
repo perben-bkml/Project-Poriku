@@ -1,4 +1,5 @@
 import {useContext, useEffect, useState} from 'react';
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
 import {AuthContext} from "../../lib/AuthContext.jsx";
 //Import Components
@@ -36,7 +37,7 @@ export default function MonitorPerubahanGaji(props) {
         const saved = localStorage.getItem('monitor-perubahan-gaji-rows');
         return saved ? parseInt(saved, 10) : 10;
     });
-    const [filterSelect, setFilterSelect] = useState(() => {
+    const [filterSelect, setFilterSelect] = useMenuFilter("monitor-data-gaji:filterSelect", () => {
         const saved = localStorage.getItem('monitor-perubahan-gaji-filter');
         return saved ? JSON.parse(saved) : {month: "", statusPegawai: ""};
     });

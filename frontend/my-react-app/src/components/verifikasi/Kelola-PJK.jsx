@@ -1,4 +1,5 @@
 import React, {useEffect, useState} from "react";
+import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
 //Import Components
 import { Card } from "../../ui/cards.jsx"
@@ -38,8 +39,8 @@ export default function KelolaPJK() {
         return pageNumber > 0 ? pageNumber : 1;
     });
     const [totalPages, setTotalPages] = useState(0);
-    const [spmSearch, setSpmSearch] = useState("");
-    const [cariSpm, setCariSpm] = useState("");
+    const [spmSearch, setSpmSearch] = useMenuFilter("kelola-pjk:spmSearch", "");
+    const [cariSpm, setCariSpm] = useMenuFilter("kelola-pjk:cariSpm", "");
     const [pageInput, setPageInput] = useState("");
 
 

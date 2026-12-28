@@ -2261,6 +2261,7 @@ input[type="number"]::-webkit-inner-spin-button {
 .tup-sisa {
     display: flex;
     align-items: baseline;
+    flex-wrap: wrap;
     gap: 20px;
     margin-left: 30px;
 }
@@ -2315,6 +2316,16 @@ input[type="number"]::-webkit-inner-spin-button {
 .tup-riwayat-isi {
     margin-top: 12px;
     margin-bottom: 24px;
+}
+
+.tup-riwayat-isi .dp-table-card {
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+}
+
+.tup-satker-card {
+    padding-top: 8px;
 }
 
 .aksi-content-heading {

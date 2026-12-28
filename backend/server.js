@@ -246,6 +246,7 @@ const ROUTE_ROLES = {
     "GET /bendahara/pembayaran-bp/rek-koran": USER_ADMIN,
     "GET /bendahara/pembayaran-bp/bukti-setor": ADMIN,
     "GET /bendahara/pembayaran-bp/tup": ADMIN,
+    "POST /bendahara/pembayaran-bp/tup/tutup-paksa": ADMIN,
     "PATCH /bendahara/pembayaran-bp/rek-koran": ADMIN,
     "POST /bendahara/pembayaran-bp": ADMIN,
     "PATCH /bendahara/pembayaran-bp": ADMIN,
@@ -8308,14 +8309,21 @@ const pembayaranBpRecordsFromGrid = (rowData = []) => rowData
     .map((row, index) => pembayaranBpToRecord(row.values, PEMBAYARAN_BP_FIRST_ROW + index))
     .filter(record => record.no !== "");
 
-async function readPembayaranBpRecords(spreadsheetId, sheetName) {
+async function readPembayaranBpGrid(spreadsheetId, sheetName, includeNotes = false) {
     const response = await withBackoff(() => sheets.spreadsheets.get({
         spreadsheetId,
         includeGridData: true,
         ranges: [`'${sheetName}'!${PEMBAYARAN_BP_RANGE}`],
-        fields: "sheets(data(rowData(values(formattedValue,hyperlink))))",
+        fields: includeNotes
+            ? "sheets(properties(sheetId),data(rowData(values(formattedValue,hyperlink,note))))"
+            : "sheets(data(rowData(values(formattedValue,hyperlink))))",
     }));
-    return pembayaranBpRecordsFromGrid(response.data.sheets?.[0]?.data?.[0]?.rowData);
+    return response.data.sheets?.[0];
+}
+
+async function readPembayaranBpRecords(spreadsheetId, sheetName) {
+    const sheet = await readPembayaranBpGrid(spreadsheetId, sheetName);
+    return pembayaranBpRecordsFromGrid(sheet?.data?.[0]?.rowData);
 }
 
 app.get("/bendahara/pembayaran-bp", async (req, res) => {
@@ -8674,10 +8682,11 @@ async function pembayaranBpLinks(req, res, nomorSpm, current = {}) {
     return links;
 }
 
-// Every screen reading Pembayaran BP shares one cached snapshot, so a write has to drop
-// it or Cari SPM, Bukti Setor and Pembayaran TUP keep answering from the old rows.
-const forgetPembayaranBpRows = (spreadsheetId, sheetName) =>
+// TUP reads cell notes in addition to the shared payment snapshot.
+const forgetPembayaranBpRows = (spreadsheetId, sheetName) => {
     backendRequestCache.delete(`rows|${spreadsheetId}|${sheetName}`);
+    backendRequestCache.delete(`tup|${spreadsheetId}|${sheetName}`);
+};
 
 // Serialises anything that moves rows: two creates would target the same last row, and
 // a delete shifts every row below. Per spreadsheet, in-process only.
@@ -9510,10 +9519,37 @@ const TUP_JENIS_MULAI = "TUP";
 const TUP_JENIS_BELANJA = "GTUP NIHIL";
 const TUP_JENIS_TUTUP = "PENGEMBALIAN TUP";
 const TUP_JENIS = [TUP_JENIS_MULAI, TUP_JENIS_BELANJA, TUP_JENIS_TUTUP];
+const TUP_JENIS_COLUMN = columnIndexOf("E");
 
-// A TUP opens a cycle, GTUP NIHIL spends against it and PENGEMBALIAN TUP closes it, so
-// the cycles are the runs between one TUP and the next.
-function buildTupCycles(records) {
+// Store force closure in a note on the opening row's Jenis cell. Binding the marker
+// to its SPM prevents a note copied from the sheet's template row closing a new TUP.
+const tupClosePrefix = (nomorSpm) => `[PORIKU_TUP:${encodeURIComponent(nomorSpm)}]`;
+const tupCloseDate = (note, nomorSpm) => {
+    const prefix = tupClosePrefix(nomorSpm);
+    return note?.split("\n")
+        .filter(line => line.startsWith(prefix))
+        .map(line => line.slice(prefix.length))
+        .find(date => PEMBAYARAN_BP_DATE.test(date)) || "";
+};
+
+async function readPembayaranTup(spreadsheetId, sheetName) {
+    const sheet = await readPembayaranBpGrid(spreadsheetId, sheetName, true);
+    const rows = sheet?.data?.[0]?.rowData || [];
+    const notes = new Map(rows.flatMap((row, index) => {
+        // The grid starts in B, so E is at offset 3.
+        const note = row.values?.[TUP_JENIS_COLUMN - 1]?.note;
+        return note ? [[PEMBAYARAN_BP_FIRST_ROW + index, note]] : [];
+    }));
+    return {
+        sheetId: sheet?.properties?.sheetId,
+        notes,
+        cycles: buildTupCycles(pembayaranBpRecordsFromGrid(rows), notes),
+    };
+}
+
+// Each group still runs from one opening TUP to the next. Evaluate its final balance
+// so a temporary zero followed by more spending does not close an overdrawn cycle.
+function buildTupCycles(records, notes) {
     const ordered = records
         .filter(record => TUP_JENIS.includes(normalizeSatker(record.jenis)))
         .sort((a, b) => sheetDateKey(a.tanggalSp2d).localeCompare(sheetDateKey(b.tanggalSp2d))
@@ -9523,11 +9559,10 @@ function buildTupCycles(records) {
     for (const record of ordered) {
         const jenis = normalizeSatker(record.jenis);
         if (jenis === TUP_JENIS_MULAI || cycles.length === 0) {
-            cycles.push({ nomor: cycles.length + 1, rows: [], selesai: false });
+            cycles.push({ nomor: cycles.length + 1, rows: [] });
         }
         const cycle = cycles[cycles.length - 1];
         cycle.rows.push(record);
-        if (jenis === TUP_JENIS_TUTUP) cycle.selesai = true;
     }
 
     return cycles.map(cycle => {
@@ -9535,11 +9570,19 @@ function buildTupCycles(records) {
             .filter(row => normalizeSatker(row.jenis) === jenis)
             .reduce((sum, row) => sum + (parseRupiah(row.nilaiSp2d) || 0), 0);
         const tanggal = cycle.rows.map(row => row.tanggalSp2d).filter(Boolean);
+        const masuk = nilai(TUP_JENIS_MULAI);
+        const sisa = masuk - nilai(TUP_JENIS_BELANJA) - nilai(TUP_JENIS_TUTUP);
+        const adaPengembalian = cycle.rows.some(row => normalizeSatker(row.jenis) === TUP_JENIS_TUTUP);
+        const pembuka = cycle.rows[0];
+        const tanggalTutupPaksa = tupCloseDate(notes.get(pembuka.rowNumber), pembuka.nomorSpm);
+        const selesai = Boolean(tanggalTutupPaksa) || (sisa >= 0 && (adaPengembalian || (masuk > 0 && sisa === 0)));
         return {
             ...cycle,
-            sisa: nilai(TUP_JENIS_MULAI) - nilai(TUP_JENIS_BELANJA) - nilai(TUP_JENIS_TUTUP),
+            selesai,
+            sisa,
+            ditutupPaksa: Boolean(tanggalTutupPaksa),
             tanggalMulai: tanggal[0] || "",
-            tanggalSelesai: cycle.selesai ? tanggal[tanggal.length - 1] : "",
+            tanggalSelesai: tanggalTutupPaksa || (selesai ? tanggal.at(-1) || "" : ""),
         };
     });
 }
@@ -9566,16 +9609,16 @@ app.get("/bendahara/pembayaran-bp/tup", async (req, res) => {
         const spreadsheetId = pembayaranBpSpreadsheet(req, res);
         if (!spreadsheetId) return;
 
-        const records = await cached(`rows|${spreadsheetId}|${sheetName}`,
-            () => readPembayaranBpRecords(spreadsheetId, sheetName), PEMBAYARAN_BP_SEARCH_TTL_MS);
+        const { cycles } = await cached(`tup|${spreadsheetId}|${sheetName}`,
+            () => readPembayaranTup(spreadsheetId, sheetName), PEMBAYARAN_BP_SEARCH_TTL_MS);
 
-        const cycles = buildTupCycles(records);
-        // Only the newest can be running: a new TUP is only issued once the last is returned
+        // Older unresolved cycles remain in Riwayat TUP.
         const last = cycles[cycles.length - 1];
         const aktif = last && !last.selesai ? last : null;
 
         return res.status(200).json({
             cycles,
+            year: getRequestYear(req),
             pengeluaranPerSatker: ringkasPengeluaranTup(aktif?.rows ?? []),
             aktif: aktif ? aktif.nomor : null,
             sisa: aktif ? aktif.sisa : 0,
@@ -9583,6 +9626,50 @@ app.get("/bendahara/pembayaran-bp/tup", async (req, res) => {
     } catch (error) {
         console.error("Error in GET /bendahara/pembayaran-bp/tup:", error);
         return res.status(500).json({ message: "Gagal memuat data TUP." });
+    }
+});
+
+app.post("/bendahara/pembayaran-bp/tup/tutup-paksa", async (req, res) => {
+    const sheetName = pembayaranBpSheetName(req);
+    try {
+        const spreadsheetId = pembayaranBpSpreadsheet(req, res);
+        if (!spreadsheetId) return;
+
+        const { rowNumber, nomorSpm, tanggalSp2d, expectedSisa, expectedYear } = req.body;
+        if (!Number.isInteger(rowNumber) || rowNumber < PEMBAYARAN_BP_FIRST_ROW
+            || typeof nomorSpm !== "string" || typeof tanggalSp2d !== "string" || !Number.isFinite(expectedSisa)) {
+            return res.status(400).json({ message: "Data siklus TUP tidak valid." });
+        }
+        const changed = () => res.status(409).json({ message: "Data TUP sudah berubah. Periksa kembali sisa TUP." });
+        if (expectedYear !== getRequestYear(req)) return changed();
+
+        const saved = await queuePembayaranBpFinance(spreadsheetId, async () => {
+            const { cycles, sheetId, notes } = await readPembayaranTup(spreadsheetId, sheetName);
+            const cycle = cycles.find(({ rows: [first] }) =>
+                first.rowNumber === rowNumber && first.nomorSpm === nomorSpm && first.tanggalSp2d === tanggalSp2d);
+            if (!cycle) return false;
+            if (cycle.ditutupPaksa) return true;
+            if (cycle.selesai || cycle.sisa >= 0 || cycle.sisa !== expectedSisa) return false;
+
+            const tanggal = getFormattedDate().fullDateFormat.split("-").reverse().join("-");
+            const marker = `${tupClosePrefix(nomorSpm)}${tanggal}`;
+            const note = [notes.get(rowNumber), marker].filter(Boolean).join("\n");
+            await withBackoff(() => sheets.spreadsheets.batchUpdate({
+                spreadsheetId,
+                requestBody: { requests: [{ updateCells: {
+                    start: { sheetId, rowIndex: rowNumber - 1, columnIndex: TUP_JENIS_COLUMN },
+                    rows: [{ values: [{ note }] }],
+                    fields: "note",
+                } }] },
+            }));
+            return true;
+        });
+        if (!saved) return changed();
+        forgetPembayaranBpRows(spreadsheetId, sheetName);
+        return res.status(200).json({ message: "Siklus TUP berhasil ditutup paksa." });
+    } catch (error) {
+        console.error("Error in POST /bendahara/pembayaran-bp/tup/tutup-paksa:", error);
+        return res.status(500).json({ message: "Gagal menutup paksa siklus TUP." });
     }
 });
 

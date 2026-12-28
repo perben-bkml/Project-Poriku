@@ -1150,7 +1150,7 @@ export function TablePembayaranBp(props) {
                             maxWidth: "96%", margin: "auto", borderRadius: "10px",
                             border: "0.8px solid var(--theme-border, rgb(236, 236, 236))",
                         }}>
-            <Table stickyHeader={Boolean(pageControls)} aria-label="Pembayaran BP" aria-busy={loading}>
+            <Table stickyHeader={Boolean(pageControls)} aria-label={props.label ?? "Pembayaran BP"} aria-busy={loading}>
                 <TableHead>
                     <TableRow>
                         {props.header.map((label, index) => {
@@ -1247,6 +1247,7 @@ export function TablePembayaranBp(props) {
 
 TablePembayaranBp.propTypes = {
     zoomId: PropTypes.string.isRequired,
+    label: PropTypes.string,
     header: PropTypes.array.isRequired,
     content: PropTypes.arrayOf(PropTypes.shape({
         rowNumber: PropTypes.number.isRequired,

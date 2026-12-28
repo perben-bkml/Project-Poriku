@@ -2,9 +2,9 @@ import {useContext, useEffect, useLayoutEffect, useMemo, useRef, useState} from 
 import PropTypes from 'prop-types';
 import apiClient from "../../lib/apiClient";
 import {BackgroundTaskContext} from "../../lib/BackgroundTasks";
-import {sortTableRows} from "../../lib/tableSort.js";
+import usePembayaranBpTable from "./usePembayaranBpTable.js";
 //Import Components
-import {monthNames, pembayaranBpHeadData, rowsPerPageOptions} from "./head-data.js";
+import {monthNames, pembayaranBpHeadData} from "./head-data.js";
 //Import Table
 import {TablePembayaranBp} from "../../ui/tables.jsx";
 import PembayaranBpForm from "./Pembayaran-Bp-Form.jsx";
@@ -15,7 +15,6 @@ import debounce from 'lodash.debounce';
 
 const EMPTY_OPTIONS = {unitKerja: [], jenis: [], statusBayar: [], statusPajak: []};
 const EMPTY_FILTER = {unitKerja: "", jenis: "", statusBayar: "", statusPajak: "", berkas: ""};
-const PAGE_SIZE_OPTIONS = [...rowsPerPageOptions, 50, 100];
 const JAKARTA_MONTH = new Intl.DateTimeFormat("en", {timeZone: "Asia/Jakarta", month: "2-digit"});
 // Fixed, unlike the other filters: these are conditions, not values read off the sheet
 const BERKAS_FILTER = [
@@ -38,6 +37,7 @@ export default function PembayaranBp(props) {
 
     //State
     const [tableData, setTableData] = useState([]);
+    const {resetPage, tableProps} = usePembayaranBpTable(tableData, 'pembayaran-bp-rows');
     const [options, setOptions] = useState(EMPTY_OPTIONS);
     const filterSizer = useRef(null);
     const [filterWidth, setFilterWidth] = useState(null);
@@ -56,12 +56,6 @@ export default function PembayaranBp(props) {
         return () => observer.disconnect();
     }, []);
     const [isLoading, setIsLoading] = useState(true);
-    const [currentPage, setCurrentPage] = useState(1);
-    const [sort, setSort] = useState(null);
-    const [rowsPerPage, setRowsPerPage] = useState(() => {
-        const saved = localStorage.getItem('pembayaran-bp-rows');
-        return saved ? parseInt(saved, 10) : 10;
-    });
     const [bulan, setBulan] = useState(() => JAKARTA_MONTH.format(new Date()));
     const [filterSelect, setFilterSelect] = useState(() => {
         const saved = localStorage.getItem('pembayaran-bp-filter');
@@ -118,26 +112,6 @@ export default function PembayaranBp(props) {
         }
     }, [lastCompleted]);
 
-    const sortedRows = useMemo(() => {
-        if (!sort) return tableData;
-        const readValue = row => row[sort.column]?.nama ?? row[sort.column];
-        return sortTableRows(tableData.map(row => ({row})), readValue, sort.type, sort.direction).map(({row}) => row);
-    }, [sort, tableData]);
-    const totalPages = Math.max(1, Math.ceil(sortedRows.length / rowsPerPage));
-    const page = Math.min(currentPage, totalPages);
-    const pageRows = useMemo(() => {
-        const start = (page - 1) * rowsPerPage;
-        return sortedRows.slice(start, start + rowsPerPage);
-    }, [page, rowsPerPage, sortedRows]);
-
-    function handleSortChange(column, type) {
-        setSort(current => {
-            if (current?.column !== column) return {column, type, direction: "asc"};
-            return current.direction === "asc" ? {column, type, direction: "desc"} : null;
-        });
-        setCurrentPage(1);
-    }
-
     function showActionAlert(severity, message) {
         setActionAlert({severity, message});
         setTimeout(() => setActionAlert(null), 5000);
@@ -159,23 +133,11 @@ export default function PembayaranBp(props) {
         }
     }
 
-    // Keep the page in range when filters shrink the result set
-    useEffect(() => {
-        if (currentPage > totalPages) setCurrentPage(totalPages);
-    }, [totalPages, currentPage]);
-
-    //Handle Pagination
-    function handlePaginationChange(event, value) {
-        if (value >= 1 && value <= totalPages) {
-            setCurrentPage(value);
-        }
-    }
-
     //Handle Bulan
     function handleBulanChange(event) {
         const {value} = event.target;
         setBulan(value);
-        setCurrentPage(1);
+        resetPage();
     }
 
     //Handle Filter Changes
@@ -183,7 +145,7 @@ export default function PembayaranBp(props) {
         const {name, value} = event.target;
         const newFilter = {...filterSelect, [name]: value};
         setFilterSelect(newFilter);
-        setCurrentPage(1);
+        resetPage();
         localStorage.setItem('pembayaran-bp-filter', JSON.stringify(newFilter));
     }
 
@@ -191,23 +153,15 @@ export default function PembayaranBp(props) {
     // the typing to stop before it asks
     const applyCari = useMemo(() => debounce((value) => {
         setCari(value);
-        setCurrentPage(1);
+        resetPage();
         localStorage.setItem('pembayaran-bp-cari', value);
-    }, 500), []);
+    }, 500), [resetPage]);
 
     useEffect(() => () => applyCari.cancel(), [applyCari]);
 
     function handleCariChange(event) {
         setCariInput(event.target.value);
         applyCari(event.target.value);
-    }
-
-    //Handle rows per page
-    function handleRowsPerPageChange(event) {
-        const value = parseInt(event.target.value, 10);
-        setRowsPerPage(value);
-        setCurrentPage(1);
-        localStorage.setItem('pembayaran-bp-rows', value.toString());
     }
 
     return (
@@ -258,14 +212,8 @@ export default function PembayaranBp(props) {
                 {adaBerkasKurang &&
                     <p className="berkas-kurang-ringkas">Ada Transaksi Yang Belum Upload Berkas</p>}
                 {loadError && <p className="kelola-empty" role="alert">{loadError}</p>}
-                <TablePembayaranBp zoomId="pembayaran-bp:transaksi" header={pembayaranBpHeadData} content={pageRows}
+                <TablePembayaranBp zoomId="pembayaran-bp:transaksi" header={pembayaranBpHeadData} {...tableProps}
                                    loading={isLoading}
-                                   sort={sort} onSortChange={handleSortChange}
-                                   pageControls={{
-                                       page, totalPages, rowsPerPage,
-                                       pageSizeOptions: PAGE_SIZE_OPTIONS,
-                                       onPageChange: handlePaginationChange, onRowsPerPageChange: handleRowsPerPageChange,
-                                   }}
                                    onEdit={row => setPanel({mode: "edit", record: row})}
                                    onDelete={setDeleteTarget}/>
             </div>

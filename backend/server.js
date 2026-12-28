@@ -3122,6 +3122,7 @@ function aksiDrppLinksByNumber(numbers, links) {
 }
 
 async function uploadAksiDrppPdf(file, spreadsheetId, transId, drpp) {
+    const year = getFormattedDate().fullDateFormat.slice(0, 4);
     // A retry after a pending or failed Sheets write can reuse the Drive file.
     const key = createHash("sha256").update(JSON.stringify([spreadsheetId, transId, drpp]))
         .update(file.buffer).digest("hex");
@@ -3133,7 +3134,7 @@ async function uploadAksiDrppPdf(file, spreadsheetId, transId, drpp) {
     });
     const link = existing.data.files?.find(item => item.webViewLink)?.webViewLink
         || await uploadToDriveFolder(file, driveFolderIdDrpp,
-            `DRPP ${safePart(drpp)} - GUP/PTUP ID ${safePart(transId)}.pdf`, { [AKSI_DRPP_LINK_KEY]: key });
+            `DRPP ${safePart(drpp)} - ${safePart(transId)} Tahun ${year}.pdf`, { [AKSI_DRPP_LINK_KEY]: key });
     if (!link) throw new Error("Drive belum mengembalikan tautan PDF DRPP.");
     return link;
 }

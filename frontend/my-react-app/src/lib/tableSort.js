@@ -35,8 +35,9 @@ function sortValue(value, type) {
 
 export function sortTableRows(rows, column, type, direction) {
     const sign = direction === "asc" ? 1 : -1;
+    const readValue = typeof column === "function" ? column : row => row[column];
     return rows
-        .map(entry => ({ entry, value: sortValue(entry.row[column], type) }))
+        .map(entry => ({ entry, value: sortValue(readValue(entry.row), type) }))
         .sort(({ value: left }, { value: right }) => {
             if (left === null) return right === null ? 0 : 1;
             if (right === null) return -1;

@@ -1490,7 +1490,7 @@ function matchMirrorAntrianRow(mirrorRows, antrianRowValues, purpose = "update")
     return matches[0];
 }
 
-const ANTRIAN_COLLATOR = new Intl.Collator("id-ID", {numeric: true, sensitivity: "base"});
+const NUMERIC_TEXT_COLLATOR = new Intl.Collator("id-ID", {numeric: true, sensitivity: "base"});
 // These values follow the columns displayed by Daftar-Pengajuan.jsx.
 const isAntrianGupKkp = row => row[ANTRIAN_FLOW_INDEX] === "verif"
     && trimmed(row[ANTRIAN_JENIS_INDEX]).toLowerCase() === "gup kkp";
@@ -1562,7 +1562,7 @@ function sortAntrianRows(rows, {sortBy, sortDir}) {
             return a.key === null ? 1 : -1;
         }
         const order = typeof a.key === "number" && typeof b.key === "number"
-            ? a.key - b.key : ANTRIAN_COLLATOR.compare(a.key, b.key);
+            ? a.key - b.key : NUMERIC_TEXT_COLLATOR.compare(a.key, b.key);
         return order * direction || compareAntrianLatest(a.row, b.row);
     }).map(({row}) => row);
 }
@@ -8212,6 +8212,8 @@ const PEMBAYARAN_BP_COLUMNS = [
 // Guards the month filter: a cell that is not dd-mm-yyyy cannot match a month.
 const PEMBAYARAN_BP_DATE = /^\d{2}-\d{2}-\d{4}$/;
 const monthOfSheetDate = (value) => PEMBAYARAN_BP_DATE.test(value) ? value.slice(3, 5) : null;
+const sheetDateKey = (value) => PEMBAYARAN_BP_DATE.test(value)
+    ? `${value.slice(6)}${value.slice(3, 5)}${value.slice(0, 2)}` : "";
 
 function pembayaranBpSpreadsheet(req, res) {
     const spreadsheetId = getSpreadsheetId(req, 'PEMBAYARAN_BP');
@@ -8323,10 +8325,10 @@ app.get("/bendahara/pembayaran-bp", async (req, res) => {
         const { page = 1, limit = 10, unitKerja = "", jenis = "", statusBayar = "",
             belumSelesai = "", statusPajak = "", cari = "", berkas = "" } = req.query;
         const pageNumber = Math.max(parseInt(page, 10) || 1, 1);
-        // limit=all serves SPM Bendahara, whose watchlist is short and paginated in the
-        // browser: one read instead of one per page. The cap stays for the paged table.
+        // Both Pembayaran BP and the SPM Bendahara watchlist paginate in the browser
+        // with limit=all. Keep the cap for clients requesting individual pages.
         const unpaged = limit === "all";
-        const rowsPerPage = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 25);
+        const rowsPerPage = Math.min(Math.max(parseInt(limit, 10) || 10, 1), 100);
 
         const records = pembayaranBpVisibleTo(
             await readPembayaranBpRecords(spreadsheetId, sheetName), req.viewer);
@@ -8365,7 +8367,12 @@ app.get("/bendahara/pembayaran-bp", async (req, res) => {
         // Only whether anything is outstanding: the screen shows a warning, not a tally
         const adaBerkasKurang = scoped.some(record => kurangBerkas(record, "any"));
 
-        filtered = [...filtered].reverse();   // the sheet runs chronologically, newest last
+        if (unpaged && belumSelesai) {
+            filtered.reverse();
+        } else {
+            filtered.sort((a, b) => sheetDateKey(b.tanggalSp2d).localeCompare(sheetDateKey(a.tanggalSp2d))
+                || NUMERIC_TEXT_COLLATOR.compare(b.nomorSpm, a.nomorSpm));
+        }
 
         const totalRows = filtered.length;
         const startIndex = (pageNumber - 1) * rowsPerPage;
@@ -9490,9 +9497,6 @@ const TUP_JENIS_MULAI = "TUP";
 const TUP_JENIS_BELANJA = "GTUP NIHIL";
 const TUP_JENIS_TUTUP = "PENGEMBALIAN TUP";
 const TUP_JENIS = [TUP_JENIS_MULAI, TUP_JENIS_BELANJA, TUP_JENIS_TUTUP];
-
-const sheetDateKey = (value) => PEMBAYARAN_BP_DATE.test(value)
-    ? `${value.slice(6)}${value.slice(3, 5)}${value.slice(0, 2)}` : "";
 
 // A TUP opens a cycle, GTUP NIHIL spends against it and PENGEMBALIAN TUP closes it, so
 // the cycles are the runs between one TUP and the next.

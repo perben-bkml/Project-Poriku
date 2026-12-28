@@ -2,6 +2,33 @@ import PropTypes from "prop-types";
 import LockOutlinedIcon from "@mui/icons-material/LockOutlined";
 import LockOpenOutlinedIcon from "@mui/icons-material/LockOpenOutlined";
 import { DEFAULT_ZOOM, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "../lib/useTableZoom.js";
+import { rowsPerPageOptions } from "../components/bendahara/head-data.js";
+
+export function TablePageToolbar({
+    page, totalPages, rowsPerPage, pageSizeOptions = rowsPerPageOptions, onRowsPerPageChange, zoomControls,
+}) {
+    return (
+        <div className={zoomControls ? "dp-toolbar dp-toolbar-with-zoom" : "dp-toolbar"}>
+            <span className="dp-toolbar-info">Halaman {page} dari {totalPages}</span>
+            <label className="dp-perpage">
+                Baris per halaman
+                <select value={rowsPerPage} onChange={onRowsPerPageChange}>
+                    {pageSizeOptions.map(option => <option key={option} value={option}>{option}</option>)}
+                </select>
+            </label>
+            {zoomControls}
+        </div>
+    );
+}
+
+TablePageToolbar.propTypes = {
+    page: PropTypes.number.isRequired,
+    totalPages: PropTypes.number.isRequired,
+    rowsPerPage: PropTypes.number.isRequired,
+    pageSizeOptions: PropTypes.arrayOf(PropTypes.number),
+    onRowsPerPageChange: PropTypes.func.isRequired,
+    zoomControls: PropTypes.node,
+};
 
 export default function TableZoomControls({ zoom, locked, saveError, canLock, onChange, onToggleLock }) {
     return (

@@ -26,7 +26,7 @@ import WarningAmberIcon from '@mui/icons-material/WarningAmber';
 import Button from '@mui/material/Button';
 // Components
 import LoadingAnimate from './loading';
-import TableZoomControls from './TableZoomControls.jsx';
+import TableZoomControls, { TablePageToolbar } from './TableZoomControls.jsx';
 import TablePager from './TablePager.jsx';
 import ZoomTableContainer from './ZoomTableContainer.jsx';
 import useTableZoom from '../lib/useTableZoom.js';
@@ -658,17 +658,10 @@ export function TableKelola(props) {
 
     return (
         <div ref={tableRegionRef} style={{ position: 'relative' }} className={gayaDaftar ? "dp-table-card" : undefined}>
-        {berhalaman &&
-        <div className={props.zoomId ? "dp-toolbar dp-toolbar-with-zoom" : "dp-toolbar"}>
-            <span className="dp-toolbar-info">Halaman {halaman + 1} dari {jumlahHalaman}</span>
-            <label className="dp-perpage">
-                Baris per halaman
-                <select value={barisPerHalaman} onChange={ubahBaris}>
-                    {rowsPerPageOptions.map(option => <option key={option} value={option}>{option}</option>)}
-                </select>
-            </label>
-            {props.zoomId && <TableZoomControls {...tableZoom} />}
-        </div>}
+        {berhalaman && (
+            <TablePageToolbar page={halaman + 1} totalPages={jumlahHalaman} rowsPerPage={barisPerHalaman}
+                onRowsPerPageChange={ubahBaris} zoomControls={props.zoomId && <TableZoomControls {...tableZoom} />} />
+        )}
         {!gayaDaftar && (
             <div className="table-zoom-toolbar table-zoom-toolbar-with-pagination">
                 <TablePager
@@ -1056,9 +1049,17 @@ function RealisasiHead({heads}) {
     )
 }
 
-// Pembayaran-Bp.jsx. Without onEdit the table drops the Aksi column, as TableDokumenGaji
-// does for roles that may only look.
+const PEMBAYARAN_BP_SORT_TYPES = {
+    no: "number",
+    tanggalSp2d: "date",
+    nilaiSp2d: "number",
+    tanggalBayarPenerima: "date",
+    tanggalTrxPajak: "date",
+};
+
+// Pembayaran BP and read-only Pembayaran TUP share the payment columns.
 export function TablePembayaranBp(props) {
+    const {pageControls, loading, sort, onSortChange} = props;
     const [checkedRows, setCheckedRows] = useState(new Set());
     const tableRef = useRef(null);
     const totalRef = useRef(null);
@@ -1107,6 +1108,10 @@ export function TablePembayaranBp(props) {
     }
 
     const showActions = Boolean(props.onEdit || props.onDelete);
+    const headStyle = pageControls ? HEAD_CELL : {
+        fontSize: "1rem", fontWeight: 550, color: "white",
+        backgroundColor: "var(--theme-table-header, #00449C)", whiteSpace: "nowrap",
+    };
     // Column order, matching pembayaranBpHeadData and PEMBAYARAN_BP_COLUMNS on the server
     const keys = ["no", "tanggalSp2d", "nomorSpm", "jenis", "va", "unitKerja", "nilaiSp2d",
         "kodeBniDirect", "buktiBayar", "statusBayarPenerima", "tanggalBayarPenerima",
@@ -1137,41 +1142,58 @@ export function TablePembayaranBp(props) {
 
     return (
         <>
-        <div ref={tableRef}>
-        <ZoomTableContainer zoomId={props.zoomId} onMouseMove={trackMouse} className="table-scroll-x"
-                        sx={{ maxWidth: "96%", margin: "auto", borderRadius: "10px", border: "0.8px solid var(--theme-border, rgb(236, 236, 236))"}}>
-            <Table>
+        <div ref={tableRef} className={pageControls ? "dp-table-card" : undefined}>
+        <ZoomTableContainer zoomId={props.zoomId} onMouseMove={trackMouse} pageControls={pageControls}
+                        className={pageControls ? "table-scroll-x bp-paged-table" : "table-scroll-x"}
+                        sx={pageControls ? {maxHeight: 900} : {
+                            maxWidth: "96%", margin: "auto", borderRadius: "10px",
+                            border: "0.8px solid var(--theme-border, rgb(236, 236, 236))",
+                        }}>
+            <Table stickyHeader={Boolean(pageControls)} aria-label="Pembayaran BP" aria-busy={loading}>
                 <TableHead>
-                    <TableRow sx={{backgroundColor: "var(--theme-table-header, #00449C)"}}>
-                        {props.header.map((data, index) => (
-                            <TableCell key={index} className={freeze(index)}
-                                sx={{ fontSize:"1rem", fontWeight: 550, color: "white", backgroundColor: "var(--theme-table-header, #00449C)", whiteSpace: "nowrap"}}
-                                >{data}</TableCell>
-                        ))}
+                    <TableRow>
+                        {props.header.map((label, index) => {
+                            const column = keys[index];
+                            const direction = sort?.column === column ? sort.direction
+                                : !sort && pageControls && column === "tanggalSp2d" ? "desc" : false;
+                            return (
+                                <TableCell key={column} className={freeze(index)} sortDirection={direction}
+                                    sx={{
+                                        ...headStyle,
+                                        ...(pageControls && column === "nilaiSp2d" ? {textAlign: "right"} : {}),
+                                        ...(onSortChange ? {paddingInlineEnd: "20px"} : {}),
+                                    }}>
+                                    {onSortChange ? <SortHeaderButton label={label} direction={direction || undefined}
+                                        onClick={() => onSortChange(column, PEMBAYARAN_BP_SORT_TYPES[column] || "text")} /> : label}
+                                </TableCell>
+                            );
+                        })}
                         {showActions &&
-                            <TableCell align="center"
-                                sx={{ fontSize:"1rem", fontWeight: 550, color: "white", backgroundColor: "var(--theme-table-header, #00449C)"}}
-                                >Aksi</TableCell>}
+                            <TableCell align="center" sx={headStyle}>Aksi</TableCell>}
                     </TableRow>
                 </TableHead>
                 <TableBody>
-                    {props.content.length === 0 ? (
+                    {!pageControls && props.content.length === 0 ? (
                         <TableRow>
-                            <TableCell colSpan={props.header.length + (showActions ? 1 : 0)} align="center" sx={{color: "var(--theme-text, #666)"}}>
+                            <TableCell colSpan={props.header.length + Number(showActions)} align="center" sx={{color: "var(--theme-text, #666)"}}>
                                 Tidak ada data.
                             </TableCell>
                         </TableRow>
                     ) : (
-                        props.content.map((row) => (
-                            <TableRow key={row.rowNumber} hover>
+                        !loading && props.content.map((row) => (
+                            <TableRow key={row.rowNumber} hover={!pageControls}
+                                sx={pageControls ? {'&:hover td': {backgroundColor: 'var(--theme-fill-f7faff, #F7FAFF)'}} : undefined}>
                                 {keys.map((key, index) => (
                                     <TableCell key={key} className={freeze(index)}
-                                               sx={{whiteSpace: "nowrap", ...(key === "nilaiSp2d" ? {
+                                               sx={{whiteSpace: "nowrap",
+                                                   ...(pageControls ? {...BODY_CELL, ...kolomGaya(props.header[index])} : {}),
+                                                   ...(key === "nilaiSp2d" ? {
                                                    position: "relative",
                                                    '& .bp-amount-checkbox': {opacity: checkedRows.has(row.rowNumber) ? 0.8 : 0},
                                                    '&:hover .bp-amount-checkbox, &:focus-within .bp-amount-checkbox': {opacity: 1},
                                                } : {})}}>
-                                        {renderCell(row, key)}
+                                        {pageControls && key === "no" && row.no
+                                            ? <span className="dp-id">{row.no}</span> : renderCell(row, key)}
                                         {key === "nilaiSp2d" &&
                                             <Checkbox className="bp-amount-checkbox" size="small"
                                                       checked={checkedRows.has(row.rowNumber)}
@@ -1181,7 +1203,7 @@ export function TablePembayaranBp(props) {
                                     </TableCell>
                                 ))}
                                 {showActions &&
-                                    <TableCell align="center" sx={{whiteSpace: "nowrap"}}>
+                                    <TableCell align="center" sx={{whiteSpace: "nowrap", ...(pageControls ? BODY_CELL : {})}}>
                                         {props.onEdit &&
                                             <Tooltip title="Ubah">
                                                 <IconButton size="small" onClick={() => props.onEdit(row)}>
@@ -1201,8 +1223,15 @@ export function TablePembayaranBp(props) {
                 </TableBody>
             </Table>
         </ZoomTableContainer>
+        {pageControls && (loading || props.content.length === 0) &&
+            <div className="dp-placeholder dp-empty" role="status">
+                {loading ? <CircularProgress size={28} aria-label="Memuat Pembayaran BP" /> : "Tidak ada data."}
+            </div>}
+        {pageControls?.totalPages > 1 &&
+            <Pagination className="dp-pagination" size="medium" count={pageControls.totalPages}
+                page={pageControls.page} onChange={pageControls.onPageChange} />}
         </div>
-        {checkedRows.size > 0 &&
+        {!loading && checkedRows.size > 0 &&
             <div ref={totalRef} role="status" style={{
                 position: 'fixed', left: mousePosition.current.x, top: mousePosition.current.y,
                 backgroundColor: 'rgba(0, 0, 0, 0.8)', color: 'white', padding: '8px 12px',
@@ -1223,6 +1252,20 @@ TablePembayaranBp.propTypes = {
         no: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
         nilaiSp2d: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
     })).isRequired,
+    loading: PropTypes.bool,
+    sort: PropTypes.shape({
+        column: PropTypes.string.isRequired,
+        direction: PropTypes.oneOf(["asc", "desc"]).isRequired,
+    }),
+    onSortChange: PropTypes.func,
+    pageControls: PropTypes.shape({
+        page: PropTypes.number.isRequired,
+        totalPages: PropTypes.number.isRequired,
+        rowsPerPage: PropTypes.number.isRequired,
+        pageSizeOptions: PropTypes.arrayOf(PropTypes.number),
+        onPageChange: PropTypes.func.isRequired,
+        onRowsPerPageChange: PropTypes.func.isRequired,
+    }),
     onEdit: PropTypes.func,
     onDelete: PropTypes.func,
 };

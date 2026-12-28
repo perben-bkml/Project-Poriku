@@ -3070,9 +3070,10 @@ input[type="number"]::-webkit-inner-spin-button {
 .table-scroll-x .bp-freeze { background: var(--theme-surface, white); }
 .table-scroll-x thead .bp-freeze { background: #00449C; z-index: 3; }
 .table-scroll-x tbody tr:hover .bp-freeze { background: var(--theme-surface-raised, #F5F5F5); }
+.bp-paged-table thead .bp-freeze { background: var(--theme-table-header, #F4F7FB); }
+.bp-paged-table tbody tr:hover .bp-freeze { background: var(--theme-fill-f7faff, #F7FAFF); }
 /* Rekening Koran took the Daftar Pengajuan look, and a sticky cell paints over whatever
-   it scrolls across, so each of its states has to repeat that palette. Pembayaran BP above
-   keeps the blue one. */
+   it scrolls across, so each of its states has to repeat that palette. */
 .table-scroll-x .rk-freeze { background: var(--theme-surface, #fdfdfd); }
 .table-scroll-x thead .rk-freeze { background: var(--theme-fill-f4f7fb, #F4F7FB); z-index: 3; }
 .table-scroll-x tbody tr:hover .rk-freeze { background: var(--theme-fill-f7faff, #F7FAFF); }
@@ -3083,6 +3084,12 @@ input[type="number"]::-webkit-inner-spin-button {
     min-width: 130px;
     max-width: 130px;
     box-shadow: inset -1px 0 0 #D8DEE8;
+}
+@media (max-width: 600px) {
+    .bp-paged-table .bp-freeze {
+        left: auto;
+        box-shadow: none;
+    }
 }
 
 .berkas-kurang {

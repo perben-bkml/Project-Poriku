@@ -1130,6 +1130,7 @@ export function TablePembayaranBp(props) {
                 : "-";
         }
         if (!linkKeys.has(key)) return row[key] || "-";
+        if (key === "buktiBayar" && row.tidakAdaBuktiBayar) return "Tidak Ada Bukti Bayar";
         const {nama, url} = row[key] || {};
         if (!nama) {
             // Empty on a row whose status still expects a berkas, not merely empty

@@ -8235,20 +8235,20 @@ const pembayaranBpLink = (cell) => ({
     url: String(cell?.hyperlink ?? "").trim(),
 });
 
-// The statuses that say a berkas is not owed. All are values of the sheet's own
-// dropdowns, so they have to be spelled exactly as N and P offer them. WITHDRAWAL counts
-// as finished just like SELESAI, and by its nature never produces a Bukti Bayar.
+// Column M already accepts plain text alongside links, so the waiver stays with
+// its payment row when the sheet is sorted, copied, or edited.
+const PEMBAYARAN_BP_TANPA_BUKTI = "TIDAK ADA BUKTI BAYAR";
+const pembayaranBpTanpaBukti = ({ nama, url }) => !url && nama === PEMBAYARAN_BP_TANPA_BUKTI;
+
 const STATUS_BAYAR_SELESAI = ["SELESAI", "WITHDRAWAL"];
 const PEMBAYARAN_BP_STATUS_BARU = "DANA BELUM MASUK";
 const STATUS_PAJAK_TANPA_DEPOSIT = "NON PAJAK";
 
 const bayarSelesai = (status) => STATUS_BAYAR_SELESAI.includes(normalizeSatker(status));
 
-// A cell typed by hand ("WITHDRAWAL", "sisa dana") carries no url but is an answer all
-// the same, so this asks for nama, not url. A blank status is not SELESAI and not
-// NON PAJAK, which is what leaves a freshly added row flagged until it is filled in.
+// Keep existing sheet entries such as "WITHDRAWAL" and "sisa dana" readable.
 const pembayaranBpBerkasKurang = (record) => ({
-    buktiBayar: !record.buktiBayar.nama && !bayarSelesai(record.statusBayarPenerima),
+    buktiBayar: !record.buktiBayar.nama && !record.tidakAdaBuktiBayar,
     buktiBayarDepositPajak: !record.buktiBayarDepositPajak.nama
         && normalizeSatker(record.statusPajak) !== STATUS_PAJAK_TANPA_DEPOSIT,
 });
@@ -8261,6 +8261,8 @@ function pembayaranBpToRecord(cells, rowNumber) {
             ? pembayaranBpLink(cell)
             : String(cell?.formattedValue ?? "").trim();
     }
+    record.tidakAdaBuktiBayar = pembayaranBpTanpaBukti(record.buktiBayar);
+    if (record.tidakAdaBuktiBayar) record.buktiBayar = { nama: "", url: "" };
     record.berkasKurang = pembayaranBpBerkasKurang(record);
     return record;
 }
@@ -8643,6 +8645,17 @@ const paddedNomorSpm = (built) => built.cells?.nomorSpm?.userEnteredValue?.strin
 // file drop attachments this app did not create and does not own.
 async function pembayaranBpLinks(req, res, nomorSpm, current = {}) {
     const links = { buktiBayar: current.buktiBayar || {}, buktiBayarDepositPajak: current.buktiBayarDepositPajak || {} };
+    const tanpaBukti = req.body.tidakAdaBuktiBayar;
+    const existingWaiver = pembayaranBpTanpaBukti(links.buktiBayar);
+    if (tanpaBukti === "true") {
+        if (req.files?.buktiBayar?.[0] || (!existingWaiver && (links.buktiBayar.nama || links.buktiBayar.url))) {
+            res.status(400).json({ message: "Tidak Ada Bukti Bayar hanya dapat dipilih saat kolom Bukti Bayar kosong." });
+            return null;
+        }
+        links.buktiBayar = { nama: PEMBAYARAN_BP_TANPA_BUKTI };
+    } else if (tanpaBukti === "false" && existingWaiver) {
+        links.buktiBayar = {};
+    }
     const incoming = Object.keys(links).filter(key => req.files?.[key]?.[0]);
     if (incoming.length === 0) return links;
 

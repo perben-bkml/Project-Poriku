@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogActions, DialogContent, DialogTitle } from "@mui/material";
 import WarningAmberOutlinedIcon from "@mui/icons-material/WarningAmberOutlined";
 import PropTypes from "prop-types";
@@ -13,7 +13,7 @@ const DRAFT_KEY = 'pembayaran-bp-draft';
 const EMPTY = {
     tanggalSp2d: "", nomorSpm: "", jenis: "", va: "", nilaiSp2d: "",
     statusBayarPenerima: "", tanggalBayarPenerima: "", statusPajak: "", tanggalTrxPajak: "",
-    keterangan: "",
+    keterangan: "", tidakAdaBuktiBayar: false,
 };
 
 // Column O holds "WITHDRAWAL" on one row, so anything unparseable yields nothing
@@ -45,6 +45,7 @@ export default function PembayaranBpForm(props) {
         return saved ? (JSON.parse(saved).fileNames || {}) : {};
     });
     const [files, setFiles] = useState({ buktiBayar: null, buktiBayarDepositPajak: null });
+    const buktiBayarInput = useRef(null);
     const [fileError, setFileError] = useState("");
     const [formError, setFormError] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -78,6 +79,7 @@ export default function PembayaranBpForm(props) {
             statusPajak: record.statusPajak || "",
             tanggalTrxPajak: toDateInput(record.tanggalTrxPajak),
             keterangan: record.keterangan || "",
+            tidakAdaBuktiBayar: Boolean(record.tidakAdaBuktiBayar),
         });
     }, [isEdit, record]);
 
@@ -115,6 +117,21 @@ export default function PembayaranBpForm(props) {
         const names = { ...pendingFileNames, [name]: picked.name };
         setPendingFileNames(names);
         saveDraft(formData, names);
+    }
+
+    function handleTanpaBuktiChange(event) {
+        const checked = event.target.checked;
+        const next = { ...formData, tidakAdaBuktiBayar: checked };
+        const names = { ...pendingFileNames };
+        if (checked) {
+            buktiBayarInput.current.value = "";
+            setFiles(prev => ({ ...prev, buktiBayar: null }));
+            delete names.buktiBayar;
+            setPendingFileNames(names);
+            setFileError("");
+        }
+        setFormData(next);
+        saveDraft(next, names);
     }
 
     function buildFormData() {
@@ -285,14 +302,20 @@ export default function PembayaranBpForm(props) {
                         <div className="bp-field bp-field-file">
                             <label htmlFor="buktiBayar">Bukti Bayar (PDF, maks. {MAX_FILE_MB} MB)</label>
                             <input type="file" id="buktiBayar" name="buktiBayar" accept="application/pdf"
-                                   onChange={handleFileChange}/>
-                            {isEdit && <span className="dokumen-gaji-file-current">
+                                   ref={buktiBayarInput} onChange={handleFileChange} disabled={formData.tidakAdaBuktiBayar}/>
+                            {isEdit && !formData.tidakAdaBuktiBayar && <span className="dokumen-gaji-file-current">
                                 Saat ini: {currentLink("buktiBayar")} - kosongkan jika tidak diganti.
                             </span>}
                             {!isEdit && !files.buktiBayar && pendingFileNames.buktiBayar &&
                                 <span className="dokumen-gaji-file-current">
                                     Pilih ulang {pendingFileNames.buktiBayar}.
                                 </span>}
+                            <label className="bp-file-checkbox">
+                                <input type="checkbox" name="tidakAdaBuktiBayar" checked={formData.tidakAdaBuktiBayar}
+                                       disabled={Boolean(record?.buktiBayar?.nama || record?.buktiBayar?.url)}
+                                       onChange={handleTanpaBuktiChange}/>
+                                Tidak Ada Bukti Bayar
+                            </label>
                         </div>
 
                         <div className="bp-field bp-field-file">

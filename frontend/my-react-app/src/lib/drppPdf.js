@@ -20,8 +20,9 @@ export async function readDrppPdf(file) {
         for (let index = 1; index <= pdf.numPages; index++) {
             const page = await pdf.getPage(index);
             const {items} = await page.getTextContent();
-            const text = items.map(item => item.str ?? "").join(" ").normalize("NFKC");
-            hasText ||= Boolean(text.trim());
+            // PDF drawing order can place a value before its label in the text stream.
+            const text = textLines(items).map(lineText).join("\n");
+            hasText ||= Boolean(text);
             if (index === 1) {
                 for (const match of text.matchAll(nomorDrppPattern)) numbers.add(tanpaNolAwal(match[1]));
             }
@@ -40,7 +41,7 @@ export async function readDrppPdf(file) {
 
 const lineText = line => line.map(item => item.text).join(" ");
 
-function detailLines(items) {
+function textLines(items) {
     const positions = items.filter(item => item.str?.trim()).map(({str, transform, width}) => ({
         text: str.normalize("NFKC").trim().replace(/\s+/g, " "),
         left: transform[4], right: transform[4] + width, y: transform[5],
@@ -83,7 +84,7 @@ function detailColumns(line) {
 }
 
 function readDetailPage(items) {
-    const lines = detailLines(items);
+    const lines = textLines(items);
     const headerIndex = lines.findIndex(line => detailColumns(line));
     if (headerIndex < 0) {
         return {entries: [], incomplete: !lines.some(line =>

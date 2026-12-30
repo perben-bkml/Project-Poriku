@@ -1,5 +1,14 @@
 import { createHash } from "node:crypto";
 
+// Drive webViewLink can use either .../file/d/<id>/view or .../open?id=<id>.
+export function driveFileIdFromLink(link) {
+    const value = String(link ?? "").trim();
+    if (!value) return null;
+    return value.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1]
+        || value.match(/[?&]id=([a-zA-Z0-9_-]+)/)?.[1]
+        || null;
+}
+
 export function hasAttachmentCellValue(cell, name, url) {
     const runs = cell?.textFormatRuns;
     return Boolean(url && cell?.userEnteredValue?.stringValue === name

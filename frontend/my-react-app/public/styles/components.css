@@ -1334,6 +1334,28 @@ th:not([aria-sort]) .dp-sort-header svg {
     border-color: var(--theme-border, #F0DFB8);
 }
 
+.dp-drpp-list {
+    display: grid;
+    gap: 4px;
+}
+
+.dp-drpp-entry {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+}
+
+.dp-drpp-file {
+    padding: 2px 8px;
+    cursor: pointer;
+}
+
+.dp-drpp-missing {
+    font-size: 0.8rem;
+    color: var(--theme-muted, #626D7D);
+}
+
 .dp-detail-notes {
     margin-top: 16px;
     display: grid;

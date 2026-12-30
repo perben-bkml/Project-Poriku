@@ -25,8 +25,10 @@ import {SPM_DETAIL_VERSION, anggaranSpmSnapshot, pilihLingkupSpm, parseSpmDetail
     bacaRincianSpm, spmDetailError} from './lib/anggaranSpm.js';
 import {registerAnggaranPeriod, periodDate} from './lib/anggaranPeriod.js';
 import { kunciRealisasiTahun, REALISASI_LOCK, simpanSinkronRealisasi, sinkronkanBarisRealisasi } from './lib/anggaranRealisasi.js';
-import { driveAttachmentMatches, hasAttachmentCellValue } from './lib/driveAttachment.js';
+import { driveAttachmentMatches, driveFileIdFromLink, hasAttachmentCellValue } from './lib/driveAttachment.js';
 import { changedDrppCells } from './lib/drppRows.js';
+import { DRPP_ANTRIAN_RANGE, aksiDrppLinkEntries, daftarDrppEntries, isDrppSubmission,
+    hasDaftarDrppFile, readDrppViewState, applyDrppViewState, recordDrppOpened } from './lib/daftarDrpp.js';
 import { sheetsTransportOptions, withBackoff } from './lib/sheetsBackoff.js';
 import { cachedRequest } from './lib/requestCache.js';
 import { appendNumberedSheetRows, renumberSheetRows } from './lib/sheetRowNumbers.js';
@@ -163,6 +165,8 @@ const ROUTE_ROLES = {
     "GET /bendahara/antrian": USER_ADMIN,
     "GET /bendahara/sisa-gup": USER_ADMIN,
     "GET /bendahara/filter-date": USER_ADMIN,
+    "GET /bendahara/daftar-pengajuan/drpp-pdf": USER_ADMIN,
+    "POST /bendahara/daftar-pengajuan/drpp-pdf/opened": USER,
     "POST /bendahara/buat-ajuan": USER,
     "PATCH /bendahara/edit-table": USER,
     "DELETE /bendahara/delete-ajuan": USER,
@@ -910,10 +914,10 @@ function filterKategoriAntrian(rows, kategori) {
 
 const includeDrppPajak = req => req.query.pajakDrpp === "true" || req.query.kategori === "pajak-bermasalah";
 
-function scopeAntrianRows(rows, req, includePajak) {
+function scopeAntrianRows(rows, req, scopeToSatker) {
     const owner = antrianOwner(req);
-    // The queue has an all-Satker mode. Requests for tax details always use the signed-in user's Satker.
-    if (includePajak && req.viewer?.role === "user") {
+    // Lihat Antrian has an all-Satker mode. Daftar attachments and tax details are private.
+    if (scopeToSatker && req.viewer?.role === "user") {
         return rows.filter(row => req.viewer.name && row[ANTRIAN_UNIT_KERJA_INDEX] === req.viewer.name);
     }
     if (owner) return rows.filter(row => row[ANTRIAN_UNIT_KERJA_INDEX] === owner);
@@ -926,16 +930,27 @@ const countAntrianIssueTabs = rows => ({
     jumlahPajakBermasalah: filterKategoriAntrian(rows, "pajak-bermasalah").length,
 });
 
+async function loadAntrianList(req, res, spreadsheetId) {
+    const includePajak = includeDrppPajak(req);
+    const includeDrpp = req.query.drppPdf === "true";
+    const rows = scopeAntrianRows(await fetchMergedAntrianRows(spreadsheetId, includePajak, includeDrpp),
+        req, includePajak || includeDrpp);
+    const details = includePajak ? countAntrianIssueTabs(rows) : {};
+    if (includeDrpp) {
+        res.set("Cache-Control", "private, no-store");
+        if (req.viewer.role === "user") details.drpp = await summarizeDaftarDrpp(rows, req, spreadsheetId);
+    }
+    return {rows, details, includePajak, includeDrpp};
+}
+
 app.get("/bendahara/antrian", async (req, res) => {
     try {
         const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
         if (!spreadsheetId) return;
         const { page = 1, limit = 5, flow, kategori, cariNomor } = req.query;
 
-        const includePajak = includeDrppPajak(req);
-        let filteredRows = scopeAntrianRows(await fetchMergedAntrianRows(spreadsheetId, includePajak), req, includePajak);
-        const issueCounts = includePajak ? countAntrianIssueTabs(filteredRows) : {};
-        filteredRows = filterJenisAntrian(cariNomorAntrian(filteredRows, cariNomor), req.query.jenis, req.query.subjenis);
+        const {rows, details} = await loadAntrianList(req, res, spreadsheetId);
+        let filteredRows = filterJenisAntrian(cariNomorAntrian(rows, cariNomor), req.query.jenis, req.query.subjenis);
         // flow="gup" narrows to GUP/PTUP, the only jenis on 'Write Antrian'
         if (flow) {
             filteredRows = filteredRows.filter(row => row[ANTRIAN_FLOW_INDEX] === flow);
@@ -952,7 +967,7 @@ app.get("/bendahara/antrian", async (req, res) => {
         const paginatedRows = filteredRows.slice(startIndex, endIndex);
 
         // Rows are already ANTRIAN_ROW_WIDTH wide from the canonical projection
-        res.json({ data: paginatedRows, realAllAntrianRows: totalFiltered, ...issueCounts, pending: [...pendingHasilVerif.keys()] });
+        res.json({ data: paginatedRows, realAllAntrianRows: totalFiltered, ...details, pending: [...pendingHasilVerif.keys()] });
 
     } catch (error) {
         console.error("Error in /bendahara/antrian:", error);
@@ -971,10 +986,8 @@ app.get("/bendahara/filter-date", async (req, res) => {
     try {
         const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
         if (!spreadsheetId) return;
-        const includePajak = includeDrppPajak(req);
-        let allRows = scopeAntrianRows(await fetchMergedAntrianRows(spreadsheetId, includePajak), req, includePajak);
-        const issueCounts = includePajak ? countAntrianIssueTabs(allRows) : {};
-        allRows = filterKategoriAntrian(allRows, kategori);
+        const {rows, details, includePajak, includeDrpp} = await loadAntrianList(req, res, spreadsheetId);
+        let allRows = filterKategoriAntrian(rows, kategori);
         allRows = filterJenisAntrian(cariNomorAntrian(allRows, req.query.cariNomor), req.query.jenis, req.query.subjenis);
 
         // Filter rows whose timestamp matches the date prefix
@@ -983,7 +996,7 @@ app.get("/bendahara/filter-date", async (req, res) => {
             req.query,
         );
         // Error handling if no keyword found
-        if (filteredRows.length === 0 && !includePajak) {
+        if (filteredRows.length === 0 && !includePajak && !includeDrpp) {
             return res.status(404).json({ error: "No matching rows found." });
         }
 
@@ -997,7 +1010,7 @@ app.get("/bendahara/filter-date", async (req, res) => {
         res.json({
             data: rowData,
             totalPages,
-            ...issueCounts,
+            ...details,
             pending: [...pendingHasilVerif.keys()]
         });
 
@@ -1440,6 +1453,7 @@ const ANTRIAN_REPAIR_STATUS_INDEX = ANTRIAN_ROW_WIDTH + 10;
 const ANTRIAN_REPAIR_DEADLINE_INDEX = ANTRIAN_ROW_WIDTH + 11;
 const ANTRIAN_REPAIR_OVERDUE_INDEX = ANTRIAN_ROW_WIDTH + 12;
 const ANTRIAN_DRPP_PAJAK_INDEX = ANTRIAN_ROW_WIDTH + 13;
+const ANTRIAN_DRPP_PDF_INDEX = ANTRIAN_ROW_WIDTH + 14;
 
 // The daftar groups by jenis, not by flow: GUP KKP runs the verifikasi flow but the
 // bendahara files it alongside GUP/PTUP, so ANTRIAN_FLOW_INDEX cannot answer this.
@@ -1593,15 +1607,15 @@ function sortAntrianRows(rows, {sortBy, sortDir}) {
 // The daftar shows both antrian sheets as one list. GUP/PTUP also register a mirror row
 // on 'Write Antrian Verif', so those are dropped here - the 'Write Antrian' original is
 // the authoritative one and carries the columns the mirror does not have.
-async function fetchMergedAntrianRows(spreadsheetId, includePajak) {
+async function fetchMergedAntrianRows(spreadsheetId, includePajak, includeDrpp) {
     await ensurePjkMonitorColumns(spreadsheetId);
     const flows = [AJUAN_FLOWS.gup, AJUAN_FLOWS.verif];
     const response = await readRanges(
         sheets,
         spreadsheetId,
-        // Include the appended Subjenis on verif without changing the gup range or any indices.
         [
-            ...flows.map(flow => `'${flow.antrianSheet}'!A3:${antrianReadColumn(flow)}`),
+            ...flows.map(flow => includeDrpp && flow.key === "gup"
+                ? DRPP_ANTRIAN_RANGE : `'${flow.antrianSheet}'!A3:${antrianReadColumn(flow)}`),
             ...(includePajak ? ["'Monitoring DRPP'!A3:K"] : []),
         ],
     );
@@ -1634,6 +1648,9 @@ async function fetchMergedAntrianRows(spreadsheetId, includePajak) {
                 }
             }
             canonical[ANTRIAN_FLOW_INDEX] = flow.key;
+            if (includeDrpp && flow.key === "gup" && isDrppSubmission(row)) {
+                canonical[ANTRIAN_DRPP_PDF_INDEX] = daftarDrppEntries(row);
+            }
             merged.push(canonical);
         }
     });
@@ -1665,6 +1682,29 @@ async function fetchMergedAntrianRows(spreadsheetId, includePajak) {
         }
     }
     return merged;
+}
+
+async function summarizeDaftarDrpp(rows, req, workbook) {
+    const submissions = rows.filter(row => row[ANTRIAN_DRPP_PDF_INDEX]?.some(entry => entry.fileId));
+    if (!submissions.length) return {groups: []};
+    try {
+        const state = await readDrppViewState(sql, {
+            year: getRequestYear(req), workbook, userId: req.viewer.id,
+            ids: [...new Set(submissions.map(row => trimmed(row[0])))],
+        });
+        const groups = [];
+        for (const row of submissions.sort(compareAntrianLatest)) {
+            const noAntri = trimmed(row[0]);
+            const entries = applyDrppViewState(noAntri, row[ANTRIAN_DRPP_PDF_INDEX], state);
+            row[ANTRIAN_DRPP_PDF_INDEX] = entries;
+            const newFiles = entries.filter(entry => entry.status === "new");
+            if (newFiles.length) groups.push({noAntri, entries: newFiles});
+        }
+        return {groups};
+    } catch (error) {
+        console.error("Gagal membaca status PDF DRPP Daftar Pengajuan:", error.code || error.name);
+        return {groups: [], unavailable: true};
+    }
 }
 
 // sheetValue is what lands in the Jenis column of the flow's own antrian sheet. GUP/PTUP
@@ -1824,16 +1864,6 @@ async function uploadToDriveFolder(uploadFile, folderId, fileName, appProperties
         supportsTeamDrives: true
     });
     return driveResponse.data.webViewLink || "";
-}
-
-// Drive stores a webViewLink, not an id. Both shapes it hands back are covered:
-// .../file/d/<id>/view and .../open?id=<id>
-function driveFileIdFromLink(link) {
-    const value = String(link ?? "").trim();
-    if (!value) return null;
-    return value.match(/\/d\/([a-zA-Z0-9_-]+)/)?.[1]
-        || value.match(/[?&]id=([a-zA-Z0-9_-]+)/)?.[1]
-        || null;
 }
 
 async function replaceDriveAttachment(file, folderId, existingLink, fileName) {
@@ -3128,15 +3158,6 @@ function aksiDrppFiles(files, rows) {
         uploads.set(index, { ...file, mimetype: "application/pdf" });
     }
     return uploads;
-}
-
-// Column W has one line per numbered DRPP in column I, including gaps between PDFs.
-function aksiDrppLinkEntries(numbers, links) {
-    const urls = String(links ?? "").split("\n");
-    return String(numbers ?? "").split(",").map(trimmed).filter(Boolean).map((number, index) => {
-        const url = trimmed(urls[index]);
-        return {number, url: /^https:\/\/drive\.google\.com\//.test(url) ? url : ""};
-    });
 }
 
 function aksiDrppLinksByNumber(numbers, links) {
@@ -4834,19 +4855,74 @@ function readPjkDrppSheets(spreadsheetId) {
     }, PJK_DRPP_SHEETS_TTL_MS);
 }
 
-const pjkDrppDownloads = new Map();
+const drppDownloads = new Map();
 
-function readPjkDrppPdf(fileId) {
+function readDrppPdf(fileId) {
     // Share concurrent downloads of the same authorized file and release the entry on completion.
-    if (!pjkDrppDownloads.has(fileId)) {
+    if (!drppDownloads.has(fileId)) {
         const download = driveGaji.files.get({fileId, alt: "media", supportsAllDrives: true},
             {responseType: "arraybuffer", maxContentLength: DRPP_PDF_MAX_BYTES})
             .then(({data}) => Buffer.from(data))
-            .finally(() => pjkDrppDownloads.delete(fileId));
-        pjkDrppDownloads.set(fileId, download);
+            .finally(() => drppDownloads.delete(fileId));
+        drppDownloads.set(fileId, download);
     }
-    return pjkDrppDownloads.get(fileId);
+    return drppDownloads.get(fileId);
 }
+
+async function sendDrppPdf(res, fileId, tokenName) {
+    if (!await requireGajiDriveReady(res, tokenName)) return;
+    try {
+        const pdf = await readDrppPdf(fileId);
+        if (pdf.length > DRPP_PDF_MAX_BYTES || !pdf.subarray(0, 1024).includes("%PDF-")) {
+            return res.status(422).json({ message: "Berkas DRPP harus berupa PDF dengan ukuran maksimal 10 MB." });
+        }
+        return res.set("X-Content-Type-Options", "nosniff").type("application/pdf").send(pdf);
+    } catch (error) {
+        console.error("Gagal membaca PDF DRPP dari Drive:", error.response?.status || error.code || error.name);
+        return res.status(502).json({ message: "PDF DRPP tidak dapat diunduh dari Google Drive." });
+    }
+}
+
+async function authorizedDaftarDrpp(req, res, {noAntri, fileId}) {
+    res.set("Cache-Control", "private, no-store");
+    if (typeof noAntri !== "string" || !filled(noAntri) || typeof fileId !== "string" || !/^[\w-]+$/.test(fileId)) {
+        res.status(400).json({message: "Identitas pengajuan atau PDF DRPP tidak valid."});
+        return null;
+    }
+    const workbook = requireSpreadsheetId(req, res, "AJUAN");
+    if (!workbook) return null;
+    // Recheck the current attachment and Satker, even if the table still shows an old link.
+    const {data} = await readRange(sheets, workbook, DRPP_ANTRIAN_RANGE);
+    if (!hasDaftarDrppFile(data.values || [], req.viewer, trimmed(noAntri), fileId)) {
+        res.status(404).json({message: "PDF DRPP tidak ditemukan pada pengajuan ini. Muat ulang daftar."});
+        return null;
+    }
+    return {workbook, noAntri: trimmed(noAntri), fileId};
+}
+
+app.get("/bendahara/daftar-pengajuan/drpp-pdf", async (req, res) => {
+    try {
+        const attachment = await authorizedDaftarDrpp(req, res, req.query);
+        if (attachment) await sendDrppPdf(res, attachment.fileId, "Token PDF DRPP Daftar Pengajuan");
+    } catch (error) {
+        console.error("Gagal membuka PDF DRPP Daftar Pengajuan:", error.code || error.name);
+        res.status(500).json({message: "PDF DRPP gagal dibuka. Silakan coba lagi."});
+    }
+});
+
+app.post("/bendahara/daftar-pengajuan/drpp-pdf/opened", async (req, res) => {
+    // Master admins bypass the route table but have no Satker receipt to record.
+    if (req.viewer.role !== "user") return res.status(403).json({message: "Akses ditolak."});
+    try {
+        const attachment = await authorizedDaftarDrpp(req, res, req.body || {});
+        if (!attachment) return;
+        await recordDrppOpened(sql, {...attachment, userId: req.viewer.id, year: getRequestYear(req)});
+        res.sendStatus(204);
+    } catch (error) {
+        console.error("Gagal menyimpan status PDF DRPP Daftar Pengajuan:", error.code || error.name);
+        res.status(503).json({message: "Status sudah dibuka gagal disimpan. Silakan coba lagi."});
+    }
+});
 
 app.get("/verifikasi/cek-drpp", async (req, res) => {
     const { noAntri, sourceId, fileId } = req.query;
@@ -4911,17 +4987,7 @@ app.get("/verifikasi/cek-drpp", async (req, res) => {
         if (!entries.some(entry => entry.fileId === fileId)) {
             return res.status(404).json({ message: "PDF DRPP tidak lagi terhubung ke pengajuan ini. Buka ulang pengajuan." });
         }
-        if (!await requireGajiDriveReady(res, "Token Cek DRPP")) return;
-        try {
-            const pdf = await readPjkDrppPdf(fileId);
-            if (pdf.length > DRPP_PDF_MAX_BYTES || !pdf.subarray(0, 1024).includes("%PDF-")) {
-                return res.status(422).json({ message: "Berkas DRPP harus berupa PDF dengan ukuran maksimal 10 MB." });
-            }
-            return res.type("application/pdf").send(pdf);
-        } catch (error) {
-            console.error("Gagal membaca PDF DRPP dari Drive:", error.code || error.message);
-            return res.status(502).json({ message: "PDF DRPP tidak dapat diunduh dari Google Drive." });
-        }
+        return await sendDrppPdf(res, fileId, "Token Cek DRPP");
     } catch (error) {
         console.error("Gagal memuat rincian Cek DRPP:", error.code || error.message);
         return res.status(500).json({ message: "Rincian DRPP pengajuan gagal dimuat." });

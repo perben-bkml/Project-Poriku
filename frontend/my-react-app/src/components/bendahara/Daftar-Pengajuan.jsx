@@ -6,16 +6,18 @@ import { getSelectedYear } from "../../lib/selectedYear.js";
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
 import { TableDaftarPengajuan } from "../../ui/tables.jsx";
 import CekSisaGup from "./Cek-Sisa-Gup.jsx";
+import DaftarDrppPdf from "./Daftar-Drpp-PDF.jsx";
 import { rowsPerPageOptions, monthNames, jenisPengajuan, subjenisPengajuan, formatJenisPengajuan, statusSudahVerifikasi, statusSudahMaju, statusSudahMajuVerif, OK_CATATAN, pjkRepairStatusLabel, PJK_OVERDUE_STATUS } from "./head-data.js";
 import { userSatkerNames } from "../verifikasi/head-data.js";
 import { AuthContext } from "../../lib/AuthContext";
 import PropTypes from "prop-types";
-import { Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Stack, Typography } from "@mui/material";
+import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Divider, Stack, Typography } from "@mui/material";
 
 const POLL_INTERVAL_MS = 2000;
 const POLL_LIMIT = 15;
 const ALERT_MS = 3000;
 const TAB_KEY = 'daftarTabBendahara';
+const drppReceiptKey = (year, noAntri, fileId) => JSON.stringify([year, String(noAntri).trim(), fileId]);
 
 // Past these statuses the row is out of the bendahara's hands: it may be viewed but no
 // longer edited or deleted. The split follows the flow, not the tab - GUP KKP runs the
@@ -90,6 +92,7 @@ function toTableRow(data, pending, lastPage, readOnly) {
         unitKerja: data[11],
         tglProses: isGupKkp ? data[14] : data[6],
         drpp: isGupKkp ? "" : data[8],
+        drppFiles: data[34] || [],
         status: data[7],
         spp: data[9],
         spm: isGupKkp ? data[9] : data[10],
@@ -127,6 +130,7 @@ function DaftarPengajuan(props){
     //Context
     const { user } = useContext(AuthContext)
     const isAdmin = user.role !== "user";
+    const year = getSelectedYear();
 
     // States
     const [antrianData, setAntrianData] = useState([]);
@@ -135,6 +139,10 @@ function DaftarPengajuan(props){
     const [rowsPerPage, setRowsPerPage] = useMenuFilter("daftar-pengajuan:rowsPerPage", rowsPerPageOptions[0]);
     const [totalPages, setTotalPages] = useState(0);
     const [issueCounts, setIssueCounts] = useState({});
+    const [drppSummary, setDrppSummary] = useState(null);
+    const [showDrppList, setShowDrppList] = useState(false);
+    const [drppPreview, setDrppPreview] = useState(null);
+    const [openedDrpp, setOpenedDrpp] = useState(new Set());
     const [pajakDetailKey, setPajakDetailKey] = useState(null);
     const [filterSelect, setFilterSelect] = useMenuFilter("daftar-pengajuan:filterSelect", "")
     const [cariInput, setCariInput] = useMenuFilter("daftar-pengajuan:cariInput", "")
@@ -206,6 +214,7 @@ function DaftarPengajuan(props){
         setPending(new Set(result.pending));
         setTotalPages(result.totalPages);
         setIssueCounts(result.issueCounts ?? {});
+        setDrppSummary(result.drpp ?? null);
     }, []);
 
     // One loader for both sources: a date filter has to survive a page or rows-per-page
@@ -214,7 +223,7 @@ function DaftarPengajuan(props){
     // Cached pages render immediately while the current request revalidates them.
     const fetchAntrianData = useCallback(async (page, { quiet = false, signal } = {}) => {
         if (signal?.aborted) return;
-        const key = JSON.stringify([kategori, page, rowsPerPage, datePrefix, cariNomor, unitKerja, jenis, subjenis, sort]);
+        const key = JSON.stringify([year, kategori, page, rowsPerPage, datePrefix, cariNomor, unitKerja, jenis, subjenis, sort]);
         // A quiet refresh only ever follows a change, and a delete shifts rows across pages
         if (quiet) cacheRef.current.clear();
         const cached = quiet ? null : cacheRef.current.get(key);
@@ -225,7 +234,8 @@ function DaftarPengajuan(props){
             setIsLoading(true);
         }
 
-        const params = { page, limit: rowsPerPage, username: user.name, kategori, cariNomor, unitKerja, jenis, subjenis, pajakDrpp: true };
+        const params = { page, limit: rowsPerPage, username: user.name, kategori, cariNomor, unitKerja, jenis, subjenis,
+            pajakDrpp: true, drppPdf: true };
         if (sort) {
             params.sortBy = sort.column;
             params.sortDir = sort.direction;
@@ -240,6 +250,7 @@ function DaftarPengajuan(props){
                 pending: (data.pending || []).map(String),
                 // The filter route counts pages itself; the plain list reports total rows
                 totalPages: data.totalPages ?? Math.ceil((data.realAllAntrianRows || 0) / rowsPerPage),
+                drpp: data.drpp,
                 issueCounts: {
                     jumlahPerluPerbaikanPjk: data.jumlahPerluPerbaikanPjk,
                     jumlahPajakBermasalah: data.jumlahPajakBermasalah,
@@ -266,7 +277,7 @@ function DaftarPengajuan(props){
         } finally {
             if (!signal?.aborted) setIsLoading(false);
         }
-    }, [datePrefix, rowsPerPage, kategori, user.name, cariNomor, unitKerja, jenis, subjenis, sort, showAlert, applyResult]);
+    }, [year, datePrefix, rowsPerPage, kategori, user.name, cariNomor, unitKerja, jenis, subjenis, sort, showAlert, applyResult]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -295,10 +306,21 @@ function DaftarPengajuan(props){
         };
     }, [pending, currentPage, fetchAntrianData]);
 
-    const rows = useMemo(
-        () => antrianData.map(data => toTableRow(data, pending, currentPage, isAdmin)),
-        [antrianData, pending, currentPage, isAdmin]
-    );
+    const rows = useMemo(() => antrianData.map(data => {
+        const row = toTableRow(data, pending, currentPage, isAdmin);
+        row.drppFiles = row.drppFiles.map(file => openedDrpp.has(drppReceiptKey(year, row.id, file.fileId))
+            ? {...file, status: "opened"} : file);
+        return row;
+    }), [antrianData, pending, currentPage, isAdmin, year, openedDrpp]);
+    const newDrppGroups = useMemo(() => (drppSummary?.groups || []).map(group => ({...group,
+        entries: group.entries.filter(file => !openedDrpp.has(drppReceiptKey(year, group.noAntri, file.fileId))),
+    })).filter(group => group.entries.length), [drppSummary, openedDrpp, year]);
+    const openDrppPreview = useCallback((noAntri, file) => {
+        setDrppPreview({...file, noAntri: String(noAntri).trim(), year});
+    }, [year]);
+    const markDrppOpened = useCallback(file => {
+        setOpenedDrpp(opened => new Set(opened).add(drppReceiptKey(file.year, file.noAntri, file.fileId)));
+    }, []);
     const pajakDetail = rows.find(row => row.key === pajakDetailKey && row.masalahPajakDrpp.length > 0);
     const openPajakDetail = useCallback(row => setPajakDetailKey(row.key), []);
     const closePajakDetail = () => setPajakDetailKey(null);
@@ -460,9 +482,20 @@ function DaftarPengajuan(props){
                 </form>
             </div>
             <div>
+            {drppSummary?.unavailable && <Alert severity="warning" sx={{ mb: 2 }}>
+                Status PDF DRPP belum dapat dimuat. PDF yang tersedia tetap bisa dibuka.
+            </Alert>}
+            {newDrppGroups.length > 0 && <Alert severity="info" sx={{ mb: 2 }} action={
+                <Button color="inherit" size="small" onClick={() => setShowDrppList(true)}>Lihat DRPP baru</Button>
+            }>
+                <strong>{newDrppGroups.length} pengajuan memiliki PDF DRPP baru</strong>
+                <div>No. Antri {newDrppGroups.slice(0, 3).map(group => group.noAntri).join(", ")}
+                    {newDrppGroups.length > 3 && ` dan ${newDrppGroups.length - 3} lainnya`}</div>
+            </Alert>}
             <div className="dp-tabs" role="tablist">
                 {TABS.map(tab => {
                     const isActive = tab.kategori === kategori;
+                    const newDrppCount = tab.kategori === "gup" ? newDrppGroups.length : 0;
                     const count = issueCounts[tab.countField];
                     return (
                         <button key={tab.kategori} type="button" role="tab" aria-selected={isActive}
@@ -470,6 +503,8 @@ function DaftarPengajuan(props){
                             className={`kelola-tab${isActive ? " kelola-tab-active" : ""}${count > 0 ? " kelola-tab-alert" : ""}`}>
                             <span className="kelola-tab-label">{tab.label}</span>
                             {tab.countField && <span className="kelola-tab-count">{count ?? "-"}</span>}
+                            {newDrppCount > 0 && <span className="kelola-tab-count"
+                                aria-label={`${newDrppCount} pengajuan dengan PDF DRPP baru`}>{newDrppCount}</span>}
                         </button>
                     );
                 })}
@@ -492,11 +527,35 @@ function DaftarPengajuan(props){
                 onRowsPerPageChange={handleRowsPerPageChange}
                 onView={openDetail}
                 onViewPajak={openPajakDetail}
+                onViewDrpp={openDrppPreview}
                 emptyMessage={isPajakTab ? "Tidak ada pengajuan dengan masalah pajak untuk filter ini." : undefined}
                 onEdit={openEdit}
                 onDelete={askDelete}
             />
             </div>
+            <Dialog open={showDrppList && !drppPreview} onClose={() => setShowDrppList(false)} fullWidth maxWidth="sm"
+                    aria-labelledby="daftar-drpp-list-title">
+                <DialogTitle id="daftar-drpp-list-title">PDF DRPP baru</DialogTitle>
+                <DialogContent dividers>
+                    <Stack spacing={2} divider={<Divider flexItem />}>
+                        {!newDrppGroups.length && <Typography>Tidak ada PDF DRPP baru.</Typography>}
+                        {newDrppGroups.map(group => (
+                            <div key={group.noAntri}>
+                                <Typography component="h3" fontWeight={700}>No. Antri {group.noAntri}</Typography>
+                                <Stack direction="row" useFlexGap flexWrap="wrap">
+                                    {group.entries.map((file, index) => (
+                                        <Button key={`${file.fileId}-${index}`} size="small"
+                                            onClick={() => openDrppPreview(group.noAntri, file)}>Lihat DRPP {file.number}</Button>
+                                    ))}
+                                </Stack>
+                            </div>
+                        ))}
+                    </Stack>
+                </DialogContent>
+                <DialogActions><Button onClick={() => setShowDrppList(false)}>Tutup</Button></DialogActions>
+            </Dialog>
+            {drppPreview && <DaftarDrppPdf file={drppPreview} trackOpened={!isAdmin} onOpened={markDrppOpened}
+                onClose={() => setDrppPreview(null)} />}
             <Dialog open={Boolean(pajakDetail)} onClose={closePajakDetail} fullWidth maxWidth="sm"
                     aria-labelledby="daftar-masalah-pajak-title">
                 <DialogTitle id="daftar-masalah-pajak-title">Masalah Pajak Pengajuan {pajakDetail?.id}</DialogTitle>

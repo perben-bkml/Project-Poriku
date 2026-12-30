@@ -1378,7 +1378,23 @@ DaftarBerkas.propTypes = {
     pending: PropTypes.bool,
 };
 
-const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, span, hiddenDetail, onView, onViewPajak, onEdit, onDelete }) {
+function renderDaftarDrpp(row, onViewDrpp) {
+    if (!row.drppFiles?.length) return dash(row.drpp);
+    return <div className="dp-drpp-list">
+        {row.drppFiles.map((file, index) => (
+            <div className="dp-drpp-entry" key={`${file.number}-${index}`}>
+                <span>{file.number}</span>
+                {file.fileId ? <button type="button" className={`dp-file dp-drpp-file${file.status === "new" ? " dp-file-pending" : ""}`}
+                    aria-label={`${file.status === "new" ? "PDF baru" : file.status === "opened" ? "Sudah dibuka" : "Lihat PDF"} DRPP ${file.number}, No. Antri ${row.id}`}
+                    onClick={() => onViewDrpp(row.id, file)}>
+                    {file.status === "new" ? "PDF baru" : file.status === "opened" ? "Sudah dibuka" : "Lihat PDF"}
+                </button> : <span className="dp-drpp-missing">Belum ada PDF</span>}
+            </div>
+        ))}
+    </div>;
+}
+
+const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, span, hiddenDetail, onView, onViewPajak, onViewDrpp, onEdit, onDelete }) {
     const [open, setOpen] = useState(false);
     const status = daftarStatusStyle(row.status);
     const promoted = (summaryColumns ?? extraColumns).map(column => column.field);
@@ -1409,7 +1425,7 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                                 backgroundColor: daftarStatusStyle(row[column.field]).bg,
                                 color: daftarStatusStyle(row[column.field]).fg,
                             }}>{dash(row[column.field])}</span>
-                            : dash(row[column.field])}
+                            : column.field === "drpp" ? renderDaftarDrpp(row, onViewDrpp) : dash(row[column.field])}
                         {column.field === "statusPerbaikan" && taxWarning}
                     </td>
                 )) : <>
@@ -1418,7 +1434,9 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                 <td className="dp-num dp-cell-nominal">{dash(row.nominal)}</td>
                 <td className="dp-num">{dash(row.tglAjuan)}</td>
                 {extraColumns.map(column =>
-                    <td key={column.field} className={column.text ? "" : "dp-num"}>{dash(row[column.field])}</td>)}
+                    <td key={column.field} className={column.text ? "" : "dp-num"}>
+                        {column.field === "drpp" ? renderDaftarDrpp(row, onViewDrpp) : dash(row[column.field])}
+                    </td>)}
                 <td>
                     <span className="dp-status" style={{ backgroundColor: status.bg, color: status.fg }}>{dash(row.status)}</span>
                     {row.hasilVerifPending && <span className="dp-status-note">Hasil verif. dibuat…</span>}
@@ -1490,13 +1508,14 @@ DaftarRow.propTypes = {
     span: PropTypes.number.isRequired,
     onView: PropTypes.func.isRequired,
     onViewPajak: PropTypes.func.isRequired,
+    onViewDrpp: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,
 };
 
 export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerPage, rowsPerPageOptions,
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
-                                       onRowsPerPageChange, onView, onViewPajak, onEdit, onDelete, sort, onSort,
+                                       onRowsPerPageChange, onView, onViewPajak, onViewDrpp, onEdit, onDelete, sort, onSort,
                                        emptyMessage = "Belum ada pengajuan." }) {
     const tableZoom = useTableZoom("daftar-pengajuan:daftar");
     const scale = tableZoom.zoom / 100;
@@ -1555,7 +1574,8 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                                 : rows.map(row => (
                                     <DaftarRow key={row.key} row={row} jenisColumns={jenisColumns} extraColumns={extraColumns}
                                         summaryColumns={summaryColumns} span={span}
-                                        hiddenDetail={hiddenDetail} onView={onView} onViewPajak={onViewPajak} onEdit={onEdit} onDelete={onDelete} />
+                                        hiddenDetail={hiddenDetail} onView={onView} onViewPajak={onViewPajak}
+                                        onViewDrpp={onViewDrpp} onEdit={onEdit} onDelete={onDelete} />
                                 ))}
                     </tbody>
                 </table>
@@ -1586,6 +1606,7 @@ TableDaftarPengajuan.propTypes = {
     onSort: PropTypes.func.isRequired,
     onView: PropTypes.func.isRequired,
     onViewPajak: PropTypes.func.isRequired,
+    onViewDrpp: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,
     emptyMessage: PropTypes.string,

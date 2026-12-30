@@ -996,6 +996,53 @@
     user-select: none;
 }
 
+.gaji-pengumuman {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: clamp(10px, 2vw, 18px);
+    margin-bottom: clamp(24px, 4vw, 40px);
+    padding: clamp(14px, 2.5vw, 26px);
+    border: 1px solid #ebcc87;
+    border-inline-start: 5px solid #a65d0a;
+    border-radius: 12px;
+    background-color: #fff6df;
+    color: #392713;
+    overflow-wrap: anywhere;
+}
+
+.gaji-pengumuman .gaji-pengumuman-ikon {
+    padding: clamp(5px, 1vw, 9px);
+    border-radius: 10px;
+    background-color: #f5dfae;
+    color: #794103;
+    font-size: clamp(21px, 3vw, 28px);
+}
+
+.gaji-pengumuman span {
+    display: block;
+    color: #774000;
+    font-size: 0.8rem;
+    font-weight: 750;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.gaji-content .gaji-pengumuman h2 {
+    margin: 4px 0 8px;
+    font-size: clamp(1.2rem, 2.5vw, 1.65rem);
+    line-height: 1.25;
+    cursor: auto;
+    user-select: text;
+}
+
+.gaji-pengumuman p {
+    margin: 0;
+    font-size: clamp(0.95rem, 1.6vw, 1.1rem);
+    line-height: 1.6;
+    white-space: pre-wrap;
+}
+
 .gaji-desc {
     width: 96%;
     min-height: 200px;

@@ -253,7 +253,9 @@ const ROUTE_ROLES = {
     "POST /layanan-gaji/periksa-email": GAJI,
     "POST /layanan-gaji/periksa-balasan": GAJI,
     "DELETE /layanan-gaji/antrian": GAJI,
+    "GET /layanan-gaji/pengaturan/admin": GAJI,
     "PATCH /layanan-gaji/pengaturan": GAJI,
+    "PATCH /layanan-gaji/pengumuman": GAJI,
 
     // Also feeds SPM Bendahara, which users open; their rows are scoped to their satker
     "GET /bendahara/pembayaran-bp": USER_ADMIN,
@@ -11169,15 +11171,130 @@ async function pakaiSistemBaru() {
     }
 }
 
-// Public: Gaji.jsx has to know which queue to read and where to point its button before a
-// visitor has done anything, and the answer is one boolean that reveals nothing.
-app.get("/layanan-gaji/pengaturan", async (req, res) => {
+const PENGUMUMAN_GAJI_METADATA = "poriku_pengumuman_gaji_aktif";
+const pengumumanGajiKey = (spreadsheetId) => `layanan-gaji-pengumuman|${spreadsheetId}`;
+
+async function bacaPengumumanGaji(spreadsheetId, sertakanIsi = true) {
+    const metadataFields = "properties(sheetId),developerMetadata(metadataId,metadataKey,metadataValue)";
+    const { data } = await withBackoff(() => sheets2.spreadsheets.get({
+        spreadsheetId,
+        ranges: [sertakanIsi ? "'Pengumuman'!A:C" : "'Pengumuman'!A1"],
+        fields: sertakanIsi
+            ? `sheets(${metadataFields},data(rowData(values(effectiveValue))))`
+            : `sheets(${metadataFields})`,
+    }, sheetsTransportOptions));
+    const sheet = data.sheets[0];
+    const metadata = sheet.developerMetadata?.find(item => item.metadataKey === PENGUMUMAN_GAJI_METADATA);
+    let terakhir = null;
+    let nomor = 0;
+    const baris = sheet.data?.[0]?.rowData || [];
+    for (let i = 1; i < baris.length; i++) {
+        const [no, judul, isi] = (baris[i].values || []).map(cell => {
+            const value = cell.effectiveValue;
+            return trimmed(value?.stringValue ?? value?.numberValue);
+        });
+        const angka = Number(no);
+        if (Number.isSafeInteger(angka)) nomor = Math.max(nomor, angka);
+        if (judul && isi) terakhir = { judul, isi };
+    }
+    return { sheetId: sheet.properties.sheetId, metadata, aktif: metadata?.metadataValue === "true", terakhir, nomor };
+}
+
+async function muatPengaturanGaji(spreadsheetId) {
+    const [sistemBaru, pengumuman] = await Promise.all([
+        pakaiSistemBaru().catch(error => {
+            console.error("Gagal membaca pengaturan sistem Layanan Gaji:", error);
+            return true;
+        }),
+        spreadsheetId ? cached(pengumumanGajiKey(spreadsheetId), () =>
+            bacaPengumumanGaji(spreadsheetId).catch(error => {
+                console.error("Gagal membaca tab Pengumuman Layanan Gaji:", error);
+                return null;
+            }), PEMBAYARAN_BP_SEARCH_TTL_MS) : null,
+    ]);
+    return { sistemBaru, pengumuman };
+}
+
+app.get("/layanan-gaji/pengaturan", async (_req, res) => {
+    const tahun = getFormattedDate().fullDateFormat.slice(0, 4);
+    const { sistemBaru, pengumuman } = await muatPengaturanGaji(getSpreadsheetIdForYear(tahun, "LAYANAN_GAJI"));
+    return res.set("Cache-Control", "no-store").json({
+        sistemBaru,
+        pengumuman: pengumuman?.aktif ? pengumuman.terakhir : null,
+    });
+});
+
+app.get("/layanan-gaji/pengaturan/admin", async (req, res) => {
+    const { sistemBaru, pengumuman } = await muatPengaturanGaji(getSpreadsheetId(req, "LAYANAN_GAJI"));
+    return res.set("Cache-Control", "private, no-store").json({
+        sistemBaru,
+        pengumuman: pengumuman && { aktif: pengumuman.aktif, terakhir: pengumuman.terakhir },
+    });
+});
+
+app.patch("/layanan-gaji/pengumuman", async (req, res) => {
+    const { aktif, judul: judulInput, isi: isiInput } = req.body ?? {};
+    const ubahStatus = typeof aktif === "boolean";
+    const judul = typeof judulInput === "string" ? judulInput.trim() : "";
+    const isi = typeof isiInput === "string" ? isiInput.trim() : "";
+    if (!ubahStatus && (!judul || !isi || judul.length > 160 || isi.length > 5000)) {
+        return res.status(400).json({ message: "Isi judul (maks. 160 karakter) dan pengumuman (maks. 5.000 karakter)." });
+    }
+    const spreadsheetId = layananGajiSpreadsheet(req, res);
+    if (!spreadsheetId) return;
+
     try {
-        return res.status(200).json({ sistemBaru: await pakaiSistemBaru() });
+        const hasil = await sql.begin(async db => {
+            await db`SELECT pg_advisory_xact_lock(hashtext(${PENGUMUMAN_GAJI_METADATA}), hashtext(${spreadsheetId}))`;
+            const pengumuman = await bacaPengumumanGaji(spreadsheetId, !ubahStatus);
+            if (!ubahStatus && !pengumuman.aktif) return null;
+
+            const terbaru = { judul, isi };
+            if (ubahStatus && aktif === pengumuman.aktif) return { aktif };
+            if (!ubahStatus && judul === pengumuman.terakhir?.judul && isi === pengumuman.terakhir?.isi) {
+                return { terakhir: pengumuman.terakhir };
+            }
+
+            let request;
+            if (ubahStatus) {
+                const developerMetadata = { metadataValue: String(aktif) };
+                request = pengumuman.metadata ? { updateDeveloperMetadata: {
+                    dataFilters: [{ developerMetadataLookup: { metadataId: pengumuman.metadata.metadataId } }],
+                    developerMetadata,
+                    fields: "metadataValue",
+                } } : { createDeveloperMetadata: {
+                    developerMetadata: {
+                        ...developerMetadata,
+                        metadataKey: PENGUMUMAN_GAJI_METADATA,
+                        location: { sheetId: pengumuman.sheetId },
+                        visibility: "DOCUMENT",
+                    },
+                } };
+            } else {
+                request = { appendCells: {
+                    sheetId: pengumuman.sheetId,
+                    rows: [{ values: [
+                        { userEnteredValue: { numberValue: pengumuman.nomor + 1 } },
+                        { userEnteredValue: { stringValue: judul } },
+                        { userEnteredValue: { stringValue: isi } },
+                    ] }],
+                    fields: "userEnteredValue",
+                } };
+            }
+            try {
+                await withBackoff(() => sheets2.spreadsheets.batchUpdate({
+                    spreadsheetId, requestBody: { requests: [request] },
+                }, sheetsTransportOptions));
+            } finally {
+                backendRequestCache.delete(pengumumanGajiKey(spreadsheetId));
+            }
+            return ubahStatus ? { aktif } : { terakhir: terbaru };
+        });
+        if (!hasil) return res.status(409).json({ message: "Aktifkan Fitur Pengumuman sebelum menyimpan." });
+        return res.json(hasil);
     } catch (error) {
-        console.error("Error in GET /layanan-gaji/pengaturan:", error);
-        // The page is useless without an answer, and the new system is the safe default
-        return res.status(200).json({ sistemBaru: true });
+        console.error("Gagal menyimpan pengumuman Layanan Gaji:", error);
+        return res.status(500).json({ message: "Gagal menyimpan pengumuman. Silakan coba lagi." });
     }
 });
 

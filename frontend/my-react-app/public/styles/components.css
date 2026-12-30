@@ -1083,7 +1083,7 @@ th:not([aria-sort]) .dp-sort-header svg {
     background-color: var(--theme-fill-fbfcfe, #FBFCFE);
 }
 
-.lg-sistem div {
+.lg-sistem > div:first-child {
     display: flex;
     flex-direction: column;
 }
@@ -1092,9 +1092,83 @@ th:not([aria-sort]) .dp-sort-header svg {
     font-size: 0.95rem;
 }
 
-.lg-sistem span {
+.lg-sistem > div:first-child > span {
     font-size: 0.85rem;
     color: var(--theme-muted, #6B7A90);
+}
+
+.lg-pengumuman {
+    margin-top: 12px;
+}
+
+.lg-pengumuman > div:first-child {
+    flex: 1;
+    min-width: 0;
+}
+
+.lg-pengumuman-controls {
+    display: flex;
+    align-items: center;
+}
+
+.lg-pengumuman-form:not([hidden]) {
+    display: grid;
+    flex: 0 0 100%;
+    min-width: 0;
+    gap: 14px;
+    padding: 16px 0 4px;
+    border-top: 1px solid var(--theme-border, #E4E9F0);
+}
+
+.lg-pengumuman-field {
+    display: grid;
+    gap: 6px;
+    max-width: 640px;
+    color: var(--theme-ink-00204a, #00204A);
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+.lg-pengumuman-field .type-btn {
+    box-sizing: border-box;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    font-family: inherit;
+    font-weight: 400;
+}
+
+.lg-pengumuman-field textarea.type-btn {
+    height: auto;
+    min-height: 88px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    resize: vertical;
+    line-height: 1.4;
+}
+
+.lg-pengumuman-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.lg-pengumuman-actions button {
+    width: auto;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 18px;
+    font-family: inherit;
+    font-size: 0.95rem;
+    letter-spacing: normal;
+    cursor: pointer;
+}
+
+.lg-pengumuman-actions button:disabled {
+    opacity: 0.55;
+    box-shadow: none;
+    transform: none;
+    cursor: not-allowed;
 }
 
 /* Layanan Gaji: the per jenis upload dialog */

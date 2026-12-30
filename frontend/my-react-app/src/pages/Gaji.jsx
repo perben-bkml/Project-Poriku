@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
 import apiClient from "../lib/apiClient";
 import { NavLink } from "react-router-dom";
 //Import Material UI
@@ -6,6 +6,7 @@ import EditNoteIcon from '@mui/icons-material/EditNote';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import ExpandLessIcon from '@mui/icons-material/ExpandLess';
 import CloudDownloadIcon from '@mui/icons-material/CloudDownload';
+import CampaignOutlinedIcon from '@mui/icons-material/CampaignOutlined';
 import Table from "@mui/material/Table";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
@@ -24,7 +25,7 @@ export default function Gaji() {
     //State
     const [gajiContentOpen, setGajiContentOpen] = useState(true);
     const [tableContentOpen, setTableContentOpen] = useState(true);
-    const [guideOpen, setGuideOpen] = useState(true);
+    const [pengumuman, setPengumuman] = useState(null);
     const [tableData, setTableData] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
     //Page State
@@ -42,12 +43,18 @@ export default function Gaji() {
     // The admin switch on Layanan Gaji decides both the queue below and where the form button
     // goes. Read once, before anything else: the two must never disagree with each other.
     useEffect(() => {
-        apiClient.get('/layanan-gaji/pengaturan')
-            .then(response => setSistemBaru(response.data?.sistemBaru !== false))
+        const controller = new AbortController();
+        apiClient.get('/layanan-gaji/pengaturan', {signal: controller.signal})
+            .then(({data}) => {
+                setSistemBaru(data?.sistemBaru !== false);
+                setPengumuman(data?.pengumuman ?? null);
+            })
             .catch(error => {
+                if (controller.signal.aborted) return;
                 console.log("Error reading layanan gaji setting.", error);
                 setSistemBaru(true);
             });
+        return () => controller.abort();
     }, []);
 
     //Get table data
@@ -154,13 +161,16 @@ export default function Gaji() {
                     <NavLink to='/' style={{textDecoration: 'none', color: 'inherit'}}><p className='gaji-title-desc'>Kembali ke <b>Halaman Awal</b></p></NavLink>
                 </div>
             <div className='gaji-content' >
-                {/*<h2 onClick={() => setGuideOpen(!guideOpen)}>Langkah-Langkah Pengajuan Kredit {guideOpen ? <ExpandMoreIcon /> : <ExpandLessIcon />}</h2>*/}
-                {/*{ guideOpen &&*/}
-                {/*<div className={`gaji-guide ${guideOpen ? 'slide-down' : ''}`}>*/}
-                {/*    <img src="/assets/Infografis_Gaji.jpg" className="gaji-img" alt='Infografis Gaji' />*/}
-                {/*</div>*/}
-                {/*}*/}
-                <br />
+                {pengumuman
+                    ? <section className="gaji-pengumuman" aria-labelledby="gaji-pengumuman-judul">
+                        <CampaignOutlinedIcon className="gaji-pengumuman-ikon" />
+                        <div>
+                            <span>Pengumuman</span>
+                            <h2 id="gaji-pengumuman-judul">{pengumuman.judul}</h2>
+                            <p>{pengumuman.isi}</p>
+                        </div>
+                    </section>
+                    : <br />}
                 <h2 onClick={() => setGajiContentOpen(!gajiContentOpen)}>Ketentuan Pelayanan Gaji {gajiContentOpen ? <ExpandMoreIcon /> : <ExpandLessIcon />}</h2>
                 { gajiContentOpen &&
                 <div className={`gaji-desc ${gajiContentOpen ? 'slide-down' : ''}`}>

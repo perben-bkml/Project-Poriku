@@ -1,15 +1,20 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import apiClient from "../../lib/apiClient";
+import {currentYearInJakarta, getSelectedYear} from "../../lib/selectedYear.js";
 import Popup, {PopupAlert} from "../../ui/Popup.jsx";
 import {TableLayananGaji} from "../../ui/tables.jsx";
 import {layananGajiStatus, monthNames, rowsPerPageOptions} from "./head-data.js";
 import MarkEmailReadIcon from "@mui/icons-material/MarkEmailRead";
 import ReplyIcon from "@mui/icons-material/Reply";
+import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
+import KeyboardArrowUpIcon from "@mui/icons-material/KeyboardArrowUp";
 import UnggahLampiranGaji from "./Unggah-Lampiran-Gaji.jsx";
+import IconButton from "@mui/material/IconButton";
 import Switch from "@mui/material/Switch";
 
 const ALERT_MS = 3000;
 const MAX_FILE_MB = 10;
+const PENGUMUMAN_KOSONG = {judul: "", isi: ""};
 
 // Everything below runs on the rows GET /layanan-gaji/antrian has already returned, so
 // filtering and paging never cost a Sheets read - the route serves a one-minute snapshot.
@@ -39,6 +44,10 @@ export default function LayananGaji() {
     // wrong position and be flipped from it by mistake.
     const [sistemBaru, setSistemBaru] = useState(null);
     const [gantiSistem, setGantiSistem] = useState(null);
+    const [pengumuman, setPengumuman] = useState();
+    const [editorTerbuka, setEditorTerbuka] = useState(false);
+    const [draf, setDraf] = useState(PENGUMUMAN_KOSONG);
+    const [pengumumanSibuk, setPengumumanSibuk] = useState(false);
     const [isAlert, setIsAlert] = useState(false);
     const [alertMessage, setAlertMessage] = useState({message: "", severity: ""});
     const alertTimer = useRef(null);
@@ -72,9 +81,19 @@ export default function LayananGaji() {
     useEffect(() => { muatData(); }, [muatData]);
 
     useEffect(() => {
-        apiClient.get("/layanan-gaji/pengaturan")
-            .then(({data}) => setSistemBaru(data?.sistemBaru !== false))
-            .catch(error => console.error("Error reading layanan gaji setting.", error));
+        const controller = new AbortController();
+        apiClient.get("/layanan-gaji/pengaturan/admin", {signal: controller.signal})
+            .then(({data}) => {
+                setSistemBaru(data?.sistemBaru !== false);
+                setPengumuman(data?.pengumuman ?? null);
+                setDraf(data?.pengumuman?.terakhir ?? PENGUMUMAN_KOSONG);
+            })
+            .catch(error => {
+                if (controller.signal.aborted) return;
+                setPengumuman(null);
+                console.error("Error reading layanan gaji setting.", error);
+            });
+        return () => controller.abort();
     }, []);
 
     // Changes what every Bakamla staff member sees on a public page, so it is confirmed rather
@@ -91,6 +110,30 @@ export default function LayananGaji() {
             showAlert(error.response?.data?.message || "Pengaturan gagal diubah.", "error");
         }
     }, [gantiSistem, showAlert]);
+
+    const ubahPengumuman = async (perubahan, pesan) => {
+        setPengumumanSibuk(true);
+        try {
+            const {data} = await apiClient.patch("/layanan-gaji/pengumuman", perubahan);
+            setPengumuman(sebelumnya => ({...sebelumnya, ...data}));
+            if (typeof data.aktif === "boolean") setEditorTerbuka(data.aktif);
+            if (data.terakhir) setDraf(data.terakhir);
+            showAlert(pesan, "success");
+        } catch (error) {
+            if (error.response?.status === 409) setPengumuman(sebelumnya => ({...sebelumnya, aktif: false}));
+            showAlert(error.response?.data?.message || "Gagal memperbarui pengumuman.", "error");
+        } finally {
+            setPengumumanSibuk(false);
+        }
+    };
+
+    const pengumumanTersimpan = pengumuman?.terakhir ?? PENGUMUMAN_KOSONG;
+    const judul = draf.judul.trim();
+    const isi = draf.isi.trim();
+    const drafBerubah = draf.judul !== pengumumanTersimpan.judul || draf.isi !== pengumumanTersimpan.isi;
+    const bolehSimpan = judul && isi && (judul !== pengumumanTersimpan.judul || isi !== pengumumanTersimpan.isi);
+    const tahunPublik = currentYearInJakarta();
+    const tahunDipilih = getSelectedYear();
 
     // Newest first: rows are only ever appended, so the sheet order reversed is chronological
     // without parsing a single timestamp
@@ -232,6 +275,60 @@ export default function LayananGaji() {
                     </div>
                     <Switch checked={Boolean(sistemBaru)} disabled={sistemBaru === null}
                             onChange={event => setGantiSistem(event.target.checked)} />
+                </div>
+                <div className="lg-sistem lg-pengumuman">
+                    <div>
+                        <b id="lg-pengumuman-label">Fitur Pengumuman</b>
+                        <span>{pengumuman === undefined ? "Memuat pengaturan…"
+                            : pengumuman === null ? `Pengumuman tahun ${tahunDipilih} tidak dapat dimuat.`
+                            : tahunDipilih !== tahunPublik ? `Mengelola pengumuman ${tahunDipilih}. Halaman publik menampilkan tahun ${tahunPublik}.`
+                            : !pengumuman.aktif ? "Pengumuman disembunyikan dari halaman Pelayanan Gaji."
+                            : pengumuman.terakhir ? "Pengumuman tampil di halaman Pelayanan Gaji."
+                            : "Pengumuman akan tampil setelah disimpan."}</span>
+                    </div>
+                    <div className="lg-pengumuman-controls">
+                        {pengumuman?.aktif &&
+                            <IconButton size="small" type="button" aria-expanded={editorTerbuka}
+                                        aria-controls="lg-pengumuman-form"
+                                        aria-label={editorTerbuka ? "Tutup editor pengumuman" : "Buka editor pengumuman"}
+                                        onClick={() => setEditorTerbuka(terbuka => !terbuka)}>
+                                {editorTerbuka ? <KeyboardArrowUpIcon /> : <KeyboardArrowDownIcon />}
+                            </IconButton>}
+                        <Switch checked={Boolean(pengumuman?.aktif)} disabled={!pengumuman || pengumumanSibuk}
+                                inputProps={{role: "switch", "aria-labelledby": "lg-pengumuman-label"}}
+                                onChange={({target: {checked}}) => ubahPengumuman({aktif: checked},
+                                    checked ? "Fitur Pengumuman diaktifkan." : "Pengumuman disembunyikan.")} />
+                    </div>
+                    {pengumuman?.aktif &&
+                        <form id="lg-pengumuman-form" className="lg-pengumuman-form" hidden={!editorTerbuka}
+                              onSubmit={event => {
+                                  event.preventDefault();
+                                  if (bolehSimpan && !pengumumanSibuk) {
+                                      ubahPengumuman({judul, isi}, "Pengumuman berhasil disimpan.");
+                                  }
+                              }}>
+                            <label className="lg-pengumuman-field">
+                                Judul Pengumuman
+                                <input className="type-btn" type="text" value={draf.judul} required
+                                       disabled={pengumumanSibuk} maxLength={160}
+                                       onChange={event => setDraf({...draf, judul: event.target.value})} />
+                            </label>
+                            <label className="lg-pengumuman-field">
+                                Isi Pengumuman
+                                <textarea className="type-btn" value={draf.isi} required rows={4}
+                                          disabled={pengumumanSibuk} maxLength={5000}
+                                          onChange={event => setDraf({...draf, isi: event.target.value})} />
+                            </label>
+                            <div className="lg-pengumuman-actions">
+                                <button type="submit" className="btn-submit" disabled={!bolehSimpan || pengumumanSibuk}>
+                                    Simpan
+                                </button>
+                                <button type="button" className="spm-button" disabled={!drafBerubah || pengumumanSibuk}
+                                        onClick={() => setDraf(pengumumanTersimpan)}>
+                                    Reset
+                                </button>
+                            </div>
+                        </form>}
                 </div>
                 <form className="bar-cari lg-filter" onSubmit={event => event.preventDefault()}>
                     <div className="lg-filter-baris">

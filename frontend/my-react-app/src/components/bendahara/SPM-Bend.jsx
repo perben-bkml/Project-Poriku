@@ -8,6 +8,7 @@ import Popup, { PopupAlert } from '../../ui/Popup.jsx';
 // Import Functions
 import { fetchNotPaidSPM, fetchRekKoran } from '../../lib/fetches.js';
 import apiClient from '../../lib/apiClient';
+import { getSelectedYear } from '../../lib/selectedYear.js';
 import { AuthContext } from '../../lib/AuthContext.jsx';
 import { BackgroundTaskContext } from '../../lib/BackgroundTasks.jsx';
 
@@ -23,7 +24,7 @@ function InfoSPMBendahara() {
     const { runTask } = useContext(BackgroundTaskContext);
 
     // State
-    const selectedYear = localStorage.getItem('poriku-selected-year') || new Date().getFullYear().toString();
+    const selectedYear = getSelectedYear();
     const [spmQuery, setSpmQuery] = useState("");
     const [spmResult, setSpmResult] = useState(null);
     const [isSearching, setIsSearching] = useState(false);

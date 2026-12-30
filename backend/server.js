@@ -32,6 +32,7 @@ import { cachedRequest } from './lib/requestCache.js';
 import { appendNumberedSheetRows, renumberSheetRows } from './lib/sheetRowNumbers.js';
 import { indexKkpCodeNumbers, nextKkpCode } from './lib/kkpCodes.js';
 import { getFormattedDate } from './lib/jakartaDate.js';
+import { MASTER_ROLE, scopeRequestYear, getSpreadsheetIdForYear } from './lib/requestYear.js';
 import { createLayananGajiReplies, replyRequestKey, REPLY_REFERENCE_HEADER } from './lib/layananGajiReplies.js';
 
 
@@ -112,7 +113,6 @@ app.use(session({
 // this file is static, so an exact "METHOD /path" match is enough.
 // "master admin" is never listed - it passes everything, like canOpen on the frontend.
 
-const MASTER_ROLE = "master admin";
 const USER = ["user"];
 const ADMIN = ["admin"];
 const GAJI = ["admin_gaji"];
@@ -140,6 +140,12 @@ const PUBLIC_ROUTES = new Set([
     "GET /auth/google/verif/callback",
     "GET /auth/google/gaji/callback",
     "GET /auth/success",
+]);
+
+const PUBLIC_YEAR_ROUTES = new Set([
+    "POST /layanan-gaji/form",
+    "GET /layanan-gaji/antrian-publik",
+    "GET /bendahara/antrian-gaji",
 ]);
 
 const ROUTE_ROLES = {
@@ -283,7 +289,8 @@ app.use((req, res, next) => {
     // /bendahara/antrian/ cannot slip past the table
     const path = req.path.length > 1 ? req.path.replace(/\/$/, "") : req.path;
     const key = `${req.method} ${path}`;
-    if (req.method === "OPTIONS" || PUBLIC_ROUTES.has(key)) return next();
+    if (req.method === "OPTIONS") return next();
+    if (PUBLIC_ROUTES.has(key)) return PUBLIC_YEAR_ROUTES.has(key) ? scopeRequestYear(req, res, next) : next();
 
     const bearerToken = req.headers.authorization?.startsWith('Bearer ')
         ? req.headers.authorization.slice(7)
@@ -303,7 +310,7 @@ app.use((req, res, next) => {
         return res.status(403).json({ message: "Akses ditolak." });
     }
     req.viewer = viewer;
-    next();
+    return scopeRequestYear(req, res, next);
 });
 
 // Setting Up Postgres
@@ -346,18 +353,19 @@ const sheets2 = google.sheets({ version: "v4", auth: auth2 })
 
 // The year the request is scoped to. Pembayaran BP needs it for its tab name as well
 // as its spreadsheet id, so it lives here rather than inline in getSpreadsheetId.
-const getRequestYear = (req) =>
-    req.query.year || req.body.year || new Date().getFullYear().toString();
+const getRequestYear = (req) => req.porikuYear;
 
 // Helper to get spreadsheet IDs based on year from request
 function getSpreadsheetId(req, type) {
     return getSpreadsheetIdForYear(getRequestYear(req), type);
 }
 
-function getSpreadsheetIdForYear(year, type) {
-    const envKey = `SPREADSHEET_ID_${type.toUpperCase()}_${year}`;
-    // Try year-specific first, then fall back to old format (without year suffix)
-    return process.env[envKey] || process.env[`SPREADSHEET_ID_${type.toUpperCase()}`];
+function requireSpreadsheetId(req, res, type) {
+    const spreadsheetId = getSpreadsheetId(req, type);
+    if (!spreadsheetId) {
+        res.status(503).json({ message: `Spreadsheet ${type} untuk tahun ${getRequestYear(req)} belum dikonfigurasi.` });
+    }
+    return spreadsheetId;
 }
 
 // --- Notifikasi writer --------------------------------------------------------
@@ -920,7 +928,8 @@ const countAntrianIssueTabs = rows => ({
 
 app.get("/bendahara/antrian", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const { page = 1, limit = 5, flow, kategori, cariNomor } = req.query;
 
         const includePajak = includeDrppPajak(req);
@@ -960,7 +969,8 @@ app.get("/bendahara/filter-date", async (req, res) => {
     }
 
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const includePajak = includeDrppPajak(req);
         let allRows = scopeAntrianRows(await fetchMergedAntrianRows(spreadsheetId, includePajak), req, includePajak);
         const issueCounts = includePajak ? countAntrianIssueTabs(allRows) : {};
@@ -1060,6 +1070,12 @@ const forgetSisaGup = (spreadsheetId) => backendRequestCache.delete(`sisa-gup|${
 const UNDEFINED_TABLE = "42P01";
 const isBulan = value => typeof value === "string" && /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
 
+function getScopedGupMonth(req) {
+    const year = getRequestYear(req);
+    const month = req.query.month ?? `${year}-${getFormattedDate().MonthDateFormat.slice(5)}`;
+    return isBulan(month) && month.startsWith(`${year}-`) ? month : null;
+}
+
 async function readBatasGup(month) {
     try {
         const [row] = await sql`SELECT tanggal, diubah_oleh, updated_at FROM gup_batas_tanggal WHERE bulan = ${month}`;
@@ -1120,8 +1136,10 @@ async function saveBatasAkhirTahunGup(db, year, tanggal, viewer) {
 
 app.get("/bendahara/sisa-gup", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
-        const month = isBulan(req.query.month) ? req.query.month : getFormattedDate().fullDateFormat.slice(0, 7);
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
+        const month = getScopedGupMonth(req);
+        if (!month) return res.status(400).json({ message: "Bulan harus berada di tahun yang dipilih." });
 
         // Deliberately outside the cache: an admin closing the month must take effect at once
         const [{ rows, nominalTidakValid }, batas, batasAkhirTahun] = await Promise.all([
@@ -1160,7 +1178,8 @@ app.get("/bendahara/sisa-gup", async (req, res) => {
 
 app.get("/bendahara/batas-gup", async (req, res) => {
     try {
-        const month = isBulan(req.query.month) ? req.query.month : getFormattedDate().fullDateFormat.slice(0, 7);
+        const month = getScopedGupMonth(req);
+        if (!month) return res.status(400).json({ message: "Bulan harus berada di tahun yang dipilih." });
         const [batas, batasAkhirTahun] = await Promise.all([
             readBatasGup(month),
             readBatasAkhirTahunGup(month.slice(0, 4)),
@@ -1180,10 +1199,11 @@ app.put("/bendahara/batas-gup", async (req, res) => {
     try {
         const { month, tanggal, batasAkhirTahun } = req.body || {};
         if (!isBulan(month)) return res.status(400).json({ message: "Bulan tidak valid." });
+        const year = getRequestYear(req);
+        if (!month.startsWith(`${year}-`)) return res.status(400).json({ message: "Bulan harus berada di tahun yang dipilih." });
         const updateBulan = tanggal !== undefined;
         const updateTahun = batasAkhirTahun !== undefined;
         if (!updateBulan && !updateTahun) return res.status(400).json({ message: "Pilih batas GUP yang akan disimpan." });
-        const year = month.slice(0, 4);
         const monthly = trimmed(tanggal);
         const annual = trimmed(batasAkhirTahun);
         if (monthly && (!periodDate(monthly) || !monthly.startsWith(`${month}-`))) {
@@ -1787,7 +1807,7 @@ function handleAjuanUpload(req, res, next) {
                 : (err.message || "Berkas tidak valid.");
             return res.status(400).json({ message });
         }
-        next();
+        return scopeRequestYear(req, res, next);
     });
 }
 
@@ -1855,7 +1875,8 @@ app.post("/bendahara/buat-ajuan", handleAjuanUpload, async (req, res) => {
 
     if (textdata && tabledata && userdata) {
         try {
-            const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+            const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+            if (!spreadsheetId) return;
 
             const [namaPengisi, jenisKey, jumlahAjuan, tanggalAjuan, nomorSpp = ""] = textdata;
             const jenisSlug = String(jenisKey || "").trim();
@@ -2172,7 +2193,8 @@ async function preparePjkRowColors(spreadsheetId, antrianRow, noAntri, payload) 
 // Find, get, and return existing data based on user input
 app.get("/bendahara/data-transaksi", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const transaksiKeyword = req.query.tableKeyword;
         const flowConfig = getAjuanFlow(req.query.flow);
         // Finding keyword range with data from X & Y columns on the flow's table sheet.
@@ -2320,7 +2342,8 @@ async function savePjkCorrection(req, res, context) {
 
 // Patch/Updates table data based on edited data from user
 app.patch("/bendahara/edit-table", handleAjuanUpload, async (req, res) => {
-    const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+    const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+    if (!spreadsheetId) return;
     const flowConfig = getAjuanFlow(req.body.flow);
     let editContext;
     try {
@@ -2719,7 +2742,8 @@ app.delete("/bendahara/delete-ajuan", async (req, res) => {
     const delKeyword = req.query.tableKeyword;
     const delTableKeyword = `TRANS_ID:${delKeyword}`
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const flowConfig = getAjuanFlow(req.query.flow);
         const editContext = await loadAjuanEditContext(req, spreadsheetId, flowConfig, delKeyword);
         if (editContext.hasPjkCorrection || editContext.locked) {
@@ -2900,7 +2924,8 @@ app.get("/bendahara/kelola-ajuan", async (req, res) => {
     ];
 
       try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
 
         const dateRange = `'${gupFlow.antrianSheet}'!B:B`;
         const mirrorRange = `'${AJUAN_FLOWS.verif.antrianSheet}'!A:${AJUAN_FLOWS.verif.pjk.tanggalSp2d}`;
@@ -3006,7 +3031,8 @@ app.post("/bendahara/kelola-ajuan/ekspor-hari-ini", async (req, res) => {
     }
 
     try {
-        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const spreadsheetId = requireSpreadsheetId(req, res, "AJUAN");
+        if (!spreadsheetId) return;
         const {tableSheet, tableColumnCount} = AJUAN_FLOWS.gup;
         const sheet = `'${tableSheet}'`;
         const wanted = [...new Set(ids)];
@@ -3080,11 +3106,11 @@ function handleAksiDrppUpload(req, res, next) {
         try {
             const body = JSON.parse(req.body.data);
             if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error();
-            req.body = body;
+            req.body = { ...body, year: req.body.year ?? body.year };
         } catch {
             return res.status(400).json({ message: "Data pengajuan tidak valid." });
         }
-        next();
+        return scopeRequestYear(req, res, next);
     });
 }
 
@@ -3143,7 +3169,8 @@ async function uploadAksiDrppPdf(file, spreadsheetId, transId, drpp) {
 //Aksi-Pengajuan Handler
 async function saveAksiPengajuan(req, res) {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const {updatedAntriData, monitoringDrppData, documentData, tanggalSp2d, drppProcess} = req.body
         if (!updatedAntriData) {
             return res.status(400).json({ message: "Invalid or missing data." });
@@ -3582,7 +3609,8 @@ app.get("/bendahara/get-ajuan", async (req, res) => {
     }
 
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         // Fetch the relevant columns with backoff
         const {data: {valueRanges}} = await readRanges(sheets, spreadsheetId, [
             "Monitoring DRPP!B2:G", SAKTI_ANTRIAN,
@@ -3725,7 +3753,8 @@ function drppRowsForTransIds(totalRows, transIds) {
 
 app.get("/bendahara/monitoring-drpp", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const { filterKeyword, cariNomor } = req.query;
         // Coerced once, here: query values arrive as strings, and `startIndex + limit` is a
         // string concatenation that silently returns every remaining row instead of one page
@@ -4136,7 +4165,8 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
 //Aksi DRPP handler
 app.get("/bendahara/cek-drpp", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const tablePos  = req.query;
         const colorStartRow = parseInt(tablePos.startRow) + 1;
         const range = `'Write Table'!W${colorStartRow}:W${tablePos.endRow}`;
@@ -4172,7 +4202,8 @@ async function saveAksiDrpp(req, res) {
         return res.status(400).json({ message: "Isi Catatan Pemeriksaan sebelum menyimpan masalah pajak." });
     }
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const getDrppRows = await readRanges(
             sheets,
             spreadsheetId,
@@ -4293,7 +4324,8 @@ app.post("/bendahara/aksi-drpp", async (req, res) => {
 //Kelola-PJK Page
 app.get("/verifikasi/data-pjk", async (req, res) => {
     try {
-        const spreadsheetIdVerif = getSpreadsheetId(req, 'VERIF');
+        const spreadsheetIdVerif = requireSpreadsheetId(req, res, 'VERIF');
+        if (!spreadsheetIdVerif) return;
         const { satkerPrefix = "", filterKeyword = "", page = 1, limit = 10, searchKeyword = "", monthKeyword = "" } = req.query;
 
         //Get all data from range A
@@ -4432,7 +4464,8 @@ app.get("/verifikasi/data-pjk", async (req, res) => {
 //Form-Verifikasi.jsx
 app.post("/verifikasi/verifikasi-form", async (req, res) => {
     try {
-        const spreadsheetIdVerif = getSpreadsheetId(req, 'VERIF');
+        const spreadsheetIdVerif = requireSpreadsheetId(req, res, 'VERIF');
+        if (!spreadsheetIdVerif) return;
         const { data, type, rowPosition } = req.body;
 
         data.push(getFormattedDate().fullDateTimeVerifFormat);
@@ -4630,7 +4663,8 @@ app.post("/verifikasi/verifikasi-form", async (req, res) => {
 // Pengujian PJK: the existing sections plus an overlapping view of paid PJK needing follow-up.
 app.get("/verifikasi/pengujian-pjk", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const verifFlow = AJUAN_FLOWS.verif;
         await ensurePjkMonitorColumns(spreadsheetId);
 
@@ -4730,7 +4764,8 @@ app.post("/verifikasi/pengujian-pjk/sinkron-sakti", async (req, res) => {
         if (!Array.isArray(replace) || replace.some(key => typeof key !== "string") || replace.length > 1000) {
             throw aksiBpError("Pilihan penggantian tanggal tidak valid.");
         }
-        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const spreadsheetId = requireSpreadsheetId(req, res, "AJUAN");
+        if (!spreadsheetId) return;
         const { antrianSheet, pjk, deadlineColumn, adminPengubahColumn } = AJUAN_FLOWS.verif;
         const saved = token !== undefined;
         const run = async () => {
@@ -4821,7 +4856,8 @@ app.get("/verifikasi/cek-drpp", async (req, res) => {
     }
     res.set("Cache-Control", "private, no-store");
     try {
-        const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+        const spreadsheetId = requireSpreadsheetId(req, res, "AJUAN");
+        if (!spreadsheetId) return;
         const valueRanges = await readPjkDrppSheets(spreadsheetId);
         const mirrors = (valueRanges[0].values || []).filter(row => trimmed(row[0]) === trimmed(noAntri));
         if (mirrors.length !== 1) return res.status(404).json({ message: "Pengajuan PJK tidak ditemukan." });
@@ -5028,7 +5064,8 @@ async function generateHasilVerifPdf({ spreadsheetId, rowIndex, row, sourceId, o
 
 app.post("/verifikasi/aksi-pjk", async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const { no_antri, mulai_verifikasi, substansi, kelengkapan, catatan,
                 maju_spm, tgl_sp2d } = req.body || {};
         if (!no_antri) {
@@ -5166,7 +5203,8 @@ app.post("/verifikasi/aksi-pjk", async (req, res) => {
 app.get("/verifikasi/cari-spm", async (req,res) => {
     const { searchValue } = req.query;
     try {
-        const spreadsheetIdVerif = getSpreadsheetId(req, 'VERIF');
+        const spreadsheetIdVerif = requireSpreadsheetId(req, res, 'VERIF');
+        if (!spreadsheetIdVerif) return;
         const response = await readRange(sheets2, spreadsheetIdVerif, `'Data'!A:A`)
         const allRows = response.data.values || [];
         //Row index
@@ -5212,7 +5250,8 @@ app.post("/verifikasi/generate-pdf", async (req, res) => {
 //Navbar.jsx - Notification Message
 app.get('/notification', async (req, res) => {
     try{
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const { page = 1, limit = 30 } = req.query;
         // Audience comes from the verified token, never the query string - otherwise
         // anyone could read another user's notifications by editing the URL
@@ -5303,7 +5342,8 @@ app.get('/notification', async (req, res) => {
 //Notification - mark as read
 app.post('/notification/mark-read', async (req, res) => {
     try {
-        const spreadsheetId = getSpreadsheetId(req, 'AJUAN');
+        const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!spreadsheetId) return;
         const { notifId, statusColPosition } = req.body;
         if (!notifId) {
             return res.status(400).json({ message: "Invalid notification id." })
@@ -5685,7 +5725,7 @@ function handleDokumenGajiUpload(req, res, next) {
                 : (err.message || "Berkas tidak valid.");
             return res.status(400).json({ message });
         }
-        next();
+        return scopeRequestYear(req, res, next);
     });
 }
 
@@ -6316,12 +6356,14 @@ app.get("/home/dashboard", async (req, res) => {
         const viewerKey = normalizeSatker(viewer.name);
 
         const verifFlow = AJUAN_FLOWS.verif;
+        const spreadsheetId = requireSpreadsheetId(req, res, "AJUAN");
+        if (!spreadsheetId) return;
         const spmSpreadsheetId = getSpreadsheetId(req, 'VERIFSPM');
 
         const [antrianResponse, spmResponse] = await Promise.all([
             readRanges(
                 sheets,
-                getSpreadsheetId(req, 'AJUAN'),
+                spreadsheetId,
                 [
                     `'${verifFlow.antrianSheet}'!A3:${verifFlow.pjk.selesaiVerif}`,
                     `'${AJUAN_FLOWS.gup.antrianSheet}'!A:P`,
@@ -6424,7 +6466,7 @@ const uploadAnggaran = multer({
 });
 
 const handleAnggaranUpload = (req, res, next) => uploadAnggaran.single("berkas")(req, res, (err) => {
-    if (!err) return next();
+    if (!err) return scopeRequestYear(req, res, next);
     return res.status(400).json({
         message: err.code === "LIMIT_FILE_SIZE"
             ? `Ukuran berkas melebihi ${ANGGARAN_MAX_FILE_MB} MB.`
@@ -6953,6 +6995,8 @@ async function hitungBelanja(spreadsheetId) {
 }
 
 async function segarkanRealisasi(tahun, paksa) {
+    const spreadsheetId = getSpreadsheetIdForYear(tahun, "AJUAN");
+    if (!spreadsheetId) throw new Error(`Spreadsheet AJUAN untuk tahun ${tahun} belum dikonfigurasi.`);
     return kunciRealisasiTahun(sql, tahun, async trx => {
         // Another instance may have refreshed this year while we waited for the lock.
         if (!paksa) {
@@ -6961,7 +7005,6 @@ async function segarkanRealisasi(tahun, paksa) {
         }
 
         const mulai = Date.now();
-        const spreadsheetId = getSpreadsheetIdForYear(tahun, "AJUAN");
         const { baris, barisSumber, dilewati, peringatan } = await hitungBelanja(spreadsheetId);
         const durasi = Date.now() - mulai;
         await sinkronkanBarisRealisasi(trx, tahun, baris.map(row => ({
@@ -7452,10 +7495,7 @@ function susunTampilan(units, belanja) {
     };
 }
 
-const anggaranTahun = (req) => {
-    const tahun = parseInt(req.query.year, 10);
-    return Number.isInteger(tahun) && tahun > 2000 && tahun < 2100 ? tahun : null;
-};
+const anggaranTahun = (req) => Number(getRequestYear(req));
 
 // Migrations here are applied by hand and will lag a deploy, so a missing table says so
 // instead of surfacing as a 500 - the same degradation readBatasGup does for migration 004.
@@ -7473,7 +7513,7 @@ registerAnggaranPeriod(app, {sql, yearOf: anggaranTahun, today: () => getFormatt
     refresh: async req => {
         const tahun = anggaranTahun(req);
         const sync = await bacaSinkronRealisasi(tahun);
-        if (!realisasiSegar(sync))
+        if (!realisasiSegar(sync) && getSpreadsheetIdForYear(tahun, "AJUAN"))
             await segarkanSekali(tahun);
     }});
 
@@ -7498,7 +7538,7 @@ app.get("/anggaran", async (req, res) => {
         let override = null;
         try {
             sinkron = await bacaSinkronRealisasi(tahun);
-            if (!realisasiSegar(sinkron)) {
+            if (!realisasiSegar(sinkron) && getSpreadsheetIdForYear(tahun, "AJUAN")) {
                 sinkron = await segarkanSekali(tahun);
             }
             override = await bacaOverrideRealisasi(tahun);
@@ -7736,9 +7776,11 @@ app.post("/anggaran/unggah/terapkan", async (req, res) => {
 // The revisi row is the only delete - the tree below it goes by ON DELETE CASCADE.
 app.delete("/anggaran/unggah", async (req, res) => {
     try {
+        const tahun = anggaranTahun(req);
         const revisiId = parseInt(req.query.revisiId, 10);
         if (!Number.isInteger(revisiId)) return res.status(400).json({ message: "Revisi tidak valid." });
-        const dihapus = await sql`DELETE FROM anggaran_revisi WHERE id = ${revisiId} AND status = 'draf' RETURNING id`;
+        const dihapus = await sql`DELETE FROM anggaran_revisi
+            WHERE id = ${revisiId} AND tahun = ${tahun} AND status = 'draf' RETURNING id`;
         if (dihapus.length === 0) {
             return res.status(409).json({ message: "Draf tidak ditemukan atau sudah diterapkan." });
         }
@@ -7753,7 +7795,7 @@ app.delete("/anggaran/unggah", async (req, res) => {
 app.post("/anggaran/realisasi/segarkan", async (req, res) => {
     try {
         const tahun = anggaranTahun(req);
-        if (!tahun) return res.status(400).json({ message: "Tahun tidak valid." });
+        if (!requireSpreadsheetId(req, res, "AJUAN")) return;
         const sinkron = await segarkanSekali(tahun, true);
         return res.status(200).json({
             tahun,
@@ -8174,9 +8216,11 @@ app.post("/kkp/sbm/unggah/terapkan", async (req, res) => {
 // Discarding a preview. Only ever a draft - an applied upload is the live table.
 app.delete("/kkp/sbm/unggah", async (req, res) => {
     try {
+        const tahun = anggaranTahun(req);
         const unggahanId = parseInt(req.query.unggahanId, 10);
         if (!Number.isInteger(unggahanId)) return res.status(400).json({ message: "Unggahan tidak valid." });
-        const dihapus = await sql`DELETE FROM sbm_unggahan WHERE id = ${unggahanId} AND status = 'draf' RETURNING id`;
+        const dihapus = await sql`DELETE FROM sbm_unggahan
+            WHERE id = ${unggahanId} AND tahun = ${tahun} AND status = 'draf' RETURNING id`;
         if (dihapus.length === 0) return res.status(409).json({ message: "Draf tidak ditemukan atau sudah diterapkan." });
         return res.status(200).json({ unggahanId, message: "Draf dibatalkan." });
     } catch (error) {
@@ -8635,7 +8679,7 @@ const pembayaranBpUploadError = (err) => err.code === "LIMIT_FILE_SIZE"
 
 const runPembayaranBpUpload = (accept) => (req, res, next) => accept(req, res, (err) => {
     if (err) return res.status(400).json({ message: pembayaranBpUploadError(err) });
-    next();
+    return scopeRequestYear(req, res, next);
 });
 
 const handlePembayaranBpUpload = runPembayaranBpUpload(uploadPembayaranBp.fields([
@@ -8929,6 +8973,7 @@ function saktiDateWrites(writes, row, rowNumber, mirror, mirrorRows, date, owned
 async function planSaktiImport(req, source) {
     const year = getRequestYear(req);
     const spreadsheetId = getSpreadsheetId(req, "AJUAN");
+    if (!spreadsheetId) throw aksiBpError(`Spreadsheet AJUAN untuk tahun ${year} belum dikonfigurasi.`, 503);
     const results = parseSaktiDrpp(source, year);
     if (!results.length || results.length > 200) throw aksiBpError("Tempel 1 sampai 200 baris DRPP dari SAKTI.");
     const { data: { valueRanges } } = await readRanges(sheets, spreadsheetId,
@@ -9353,7 +9398,8 @@ async function syncPembayaranBpFromAksi(prepared) {
 app.post('/bendahara/aksi-ajuan/pembayaran-bp-preview',async(req,res)=>{
     try {
         if (!trimmed(req.body.transId)) throw aksiBpError('Identitas pengajuan wajib diisi.');
-        const sourceId=getSpreadsheetId(req,'AJUAN');
+        const sourceId = requireSpreadsheetId(req, res, 'AJUAN');
+        if (!sourceId) return;
         const response=await readRanges(sheets,sourceId,[SAKTI_ANTRIAN,"'Monitoring DRPP'!B:I"]);
         const source=(response.data.valueRanges[0].values || []).slice(2)
             .find(row=>String(row[0]).trim()===String(req.body.transId || '').trim());
@@ -11058,7 +11104,8 @@ app.patch("/layanan-gaji/pengaturan", async (req, res) => {
 // Layanan Gaji antrian
 app.get("/bendahara/antrian-gaji", async (req, res) => {
     try {
-        const spreadsheetIdGaji = getSpreadsheetId(req, 'GAJI');
+        const spreadsheetIdGaji = requireSpreadsheetId(req, res, 'GAJI');
+        if (!spreadsheetIdGaji) return;
         const { page = 1, limit = 5 } = req.query;
         const pageNum = parseInt(page);
         const limitNum = parseInt(limit);

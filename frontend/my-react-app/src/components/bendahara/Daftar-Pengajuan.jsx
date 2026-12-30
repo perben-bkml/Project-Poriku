@@ -1,6 +1,7 @@
 import {useState, useEffect, useContext, useMemo, useCallback, useRef} from "react";
 import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
+import { getSelectedYear } from "../../lib/selectedYear.js";
 // Import components
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
 import { TableDaftarPengajuan } from "../../ui/tables.jsx";
@@ -388,7 +389,7 @@ function DaftarPengajuan(props){
     // route matches on. Read from the key apiClient sends, or filter and fetch disagree.
     function handleFilterMonthChange(event) {
         const month = event.target.value;
-        const year = localStorage.getItem('poriku-selected-year') || new Date().getFullYear().toString();
+        const year = getSelectedYear();
         setDatePrefix(month ? `${year}-${month}` : "");
         setCurrentPage(1);
     }

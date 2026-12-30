@@ -1,6 +1,7 @@
 import {useContext, useEffect, useMemo, useState} from "react"
 import { AuthContext } from "../lib/AuthContext";
 import apiClient from "../lib/apiClient";
+import {availableYearsForRole, getSelectedYear} from "../lib/selectedYear.js";
 import LoadingAnimate from "../ui/loading.jsx"
 import { NewNavbar } from "../ui/Navbar.jsx"
 import { RealisasiCircle } from "../ui/cards.jsx";
@@ -15,22 +16,17 @@ function Home() {
 
     //State
     const [dashboard, setDashboard] = useState(null);
+    const [dashboardError, setDashboardError] = useState("");
     const [anggaran, setAnggaran] = useState(null);
     const [anggaranError, setAnggaranError] = useState("");
     const [unitKerja, setUnitKerja] = useState("");
 
-    // Year state (load from localStorage or default to current year)
-    const currentYear = new Date().getFullYear();
-    const availableYears = Array.from({length: Math.max(currentYear, 2026) - 2025 + 1}, (_, index) => 2025 + index);
-    const [selectedYear, setSelectedYear] = useState(() => {
-        const saved = localStorage.getItem('poriku-selected-year');
-        return saved || currentYear.toString();
-    });
+    const availableYears = availableYearsForRole(userRole);
+    const selectedYear = getSelectedYear();
 
     // Handle year change
     const handleYearChange = (e) => {
         const newYear = e.target.value;
-        setSelectedYear(newYear);
         localStorage.setItem('poriku-selected-year', newYear);
         window.location.reload(); // Reload to apply year change
     };
@@ -40,7 +36,7 @@ function Home() {
             const response = await apiClient.get('/home/dashboard');
             if (response.status === 200) setDashboard(response.data);
         } catch (error) {
-            console.error("Error fetching dashboard.", error);
+            setDashboardError(error.response?.data?.message || "Gagal memuat data pengajuan dan SPM.");
         }
     }
 
@@ -172,7 +168,8 @@ function Home() {
                     </div>
                 </div>
                 <div className="home-dashboard-right">
-                    {!dashboard ? <LoadingAnimate /> :
+                    {dashboardError ? <p className="dashboard-realisasi-empty" role="status">{dashboardError}</p> :
+                        !dashboard ? <LoadingAnimate /> :
                         dashboardSections.map(section => (
                             <div key={section.title} className="dashboard-counts">
                                 <h3 className="dashboard-title">{section.title}</h3>

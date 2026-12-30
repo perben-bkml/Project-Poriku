@@ -1,27 +1,36 @@
-import React, { createContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useEffect, useState } from "react";
 import apiClient from "./apiClient";
+import { restoreSelectedYear } from "./selectedYear.js";
 
 export const AuthContext = createContext();
 
 export function AuthProvider({children}) {
     const [isAuthenticated, setIsAuthenticated] = useState(false);
-    const [user, setUser] = useState(null);
+    const [user, setAuthenticatedUser] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
 
-    async function checkAuth() {
-        try {
-            const response = await apiClient.get('/check-auth', { withCredentials: true });
-            if (response.status === 200) {
-                setIsAuthenticated(true);
-                setUser(response.data.user)
+    const setUser = useCallback((nextUser) => {
+        restoreSelectedYear(nextUser?.role);
+        setAuthenticatedUser(nextUser);
+    }, []);
+
+    useEffect(() => {
+        async function checkAuth() {
+            try {
+                const response = await apiClient.get('/check-auth', { withCredentials: true });
+                if (response.status === 200) {
+                    setUser(response.data.user);
+                    setIsAuthenticated(true);
+                }
+            } catch {
+                setIsAuthenticated(false);
+                setUser(null);
+            } finally {
+                setIsLoading(false);
             }
-        } catch  {
-            setIsAuthenticated(false);
-            setUser(null);
-        } finally {
-            setIsLoading(false);
         }
-    }
+        checkAuth();
+    }, [setUser]);
 
     //Logout functin
     async function logout() {
@@ -37,11 +46,6 @@ export function AuthProvider({children}) {
             console.log("Logout failed:", error);
         }
     }
-
-    //Check auth on page load
-    useEffect(() => {
-        checkAuth();
-    }, [])
 
     return (
         <AuthContext.Provider value={{ isAuthenticated, setIsAuthenticated, user, setUser, isLoading, logout }}>

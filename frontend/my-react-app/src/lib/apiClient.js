@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { currentYearInJakarta, getSelectedYear } from './selectedYear.js';
 
 // Set globally just in case other files import axios directly instead of apiClient
 axios.defaults.withCredentials = true;
@@ -8,6 +9,12 @@ const apiClient = axios.create({
     withCredentials: true
 });
 
+const publicSalaryEndpoints = new Set([
+    '/layanan-gaji/form',
+    '/layanan-gaji/antrian-publik',
+    '/bendahara/antrian-gaji',
+]);
+
 // Inject auth token from localStorage as Authorization: Bearer header.
 apiClient.interceptors.request.use(config => {
     const token = localStorage.getItem('poriku-auth-token');
@@ -16,8 +23,8 @@ apiClient.interceptors.request.use(config => {
         config.headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // Auto-inject year from localStorage into all requests
-    const year = localStorage.getItem('poriku-selected-year') || new Date().getFullYear().toString();
+    // The public salary pages follow the current year independently of the staff menu.
+    const year = publicSalaryEndpoints.has(config.url) ? currentYearInJakarta() : getSelectedYear();
 
     if (config.params) {
         config.params.year = year;
@@ -28,8 +35,7 @@ apiClient.interceptors.request.use(config => {
     if (config.method === 'post' && config.data) {
         // Check if data is FormData
         if (config.data instanceof FormData) {
-            // Append year to FormData
-            config.data.append('year', year);
+            config.data.set('year', year);
         } else {
             // Regular object, spread it
             config.data = { ...config.data, year };

@@ -154,12 +154,12 @@ export default function Gaji() {
                     <NavLink to='/' style={{textDecoration: 'none', color: 'inherit'}}><p className='gaji-title-desc'>Kembali ke <b>Halaman Awal</b></p></NavLink>
                 </div>
             <div className='gaji-content' >
-                <h2 onClick={() => setGuideOpen(!guideOpen)}>Langkah-Langkah Pengajuan Kredit {guideOpen ? <ExpandMoreIcon /> : <ExpandLessIcon />}</h2>
-                { guideOpen &&
-                <div className={`gaji-guide ${guideOpen ? 'slide-down' : ''}`}>
-                    <img src="/assets/Infografis_Gaji.jpg" className="gaji-img" alt='Infografis Gaji' />
-                </div>
-                }
+                {/*<h2 onClick={() => setGuideOpen(!guideOpen)}>Langkah-Langkah Pengajuan Kredit {guideOpen ? <ExpandMoreIcon /> : <ExpandLessIcon />}</h2>*/}
+                {/*{ guideOpen &&*/}
+                {/*<div className={`gaji-guide ${guideOpen ? 'slide-down' : ''}`}>*/}
+                {/*    <img src="/assets/Infografis_Gaji.jpg" className="gaji-img" alt='Infografis Gaji' />*/}
+                {/*</div>*/}
+                {/*}*/}
                 <br />
                 <h2 onClick={() => setGajiContentOpen(!gajiContentOpen)}>Ketentuan Pelayanan Gaji {gajiContentOpen ? <ExpandMoreIcon /> : <ExpandLessIcon />}</h2>
                 { gajiContentOpen &&

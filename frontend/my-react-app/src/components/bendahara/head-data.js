@@ -172,6 +172,11 @@ const buktiSetorLabel = (entry) =>
 const cardTitles = ["Belum Pungut", "Sudah Pungut", "Belum Setor", "Sudah Setor", "Total DRPP"]
 const pajakStatus = ["", "Belum", "Sudah", "Ada Masalah", "Tidak Ada Pajak", "Pajak Manual"]
 
+export const DRPP_ROW_MARKS = new Map([
+    ["colored", {background: "var(--theme-fill-f3b5b5, #F3B5B5)", label: "ditandai merah oleh admin"}],
+    ["color-purple", {background: "var(--theme-fill-ffa500, #FFA500)", label: "ditandai jingga oleh admin"}],
+]);
+
 // Status lists mirror the backend constants. Only Write Antrian Verif uses Siap Maju SPM;
 // Write Antrian retains Sudah Diajukan ke KPPN.
 const statusSudahVerifikasi = [

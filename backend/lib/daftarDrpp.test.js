@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import jwt from "jsonwebtoken";
 import postgres from "postgres";
 import { activateDrppTracking, applyDrppViewState, daftarDrppEntries, hasDaftarDrppFile,
-    readDrppViewState, recordDrppOpened } from "./daftarDrpp.js";
+    readDrppViewState, recordDrppOpened, signDrppOpenedProof, verifyDrppOpenedProof } from "./daftarDrpp.js";
 
 function submission(id, unit, jenis = "gup") {
     const row = Array(23).fill("");
@@ -41,6 +42,20 @@ test("DRPP state tracks each file version independently and falls back to availa
         ["available", undefined, "opened", undefined]);
     const [file] = applyDrppViewState("37", [{number: "003", fileId: "replacement"}], {active: true, baseline, opened});
     assert.equal(file.status, "new");
+});
+
+test("DRPP opened proof is short-lived and bound to one account, Satker, workbook and file", () => {
+    const secret = "fixture-session-secret";
+    const context = {userId: 1, satker: "Satker A", year: "2026", workbook: "book", noAntri: "37", fileId: "file-a"};
+    const proof = signDrppOpenedProof(secret, context);
+    const {iat, exp, sub} = jwt.decode(proof);
+    assert.match(sub, /^[\w-]{43}$/);
+    assert.equal(exp - iat, 300);
+    assert.equal(verifyDrppOpenedProof(secret, context, proof), true);
+    for (const changed of [{userId: 2}, {satker: "Satker B"}, {year: "2025"}, {workbook: "archive"}, {noAntri: "38"}, {fileId: "file-b"}]) {
+        assert.equal(verifyDrppOpenedProof(secret, {...context, ...changed}, proof), false);
+    }
+    assert.throws(() => jwt.verify(proof, secret), /invalid signature/);
 });
 
 const socket = process.env.PORIKU_TEST_POSTGRES_SOCKET;

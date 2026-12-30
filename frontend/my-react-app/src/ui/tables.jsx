@@ -30,7 +30,7 @@ import TableZoomControls, { TablePageToolbar } from './TableZoomControls.jsx';
 import TablePager from './TablePager.jsx';
 import ZoomTableContainer from './ZoomTableContainer.jsx';
 import useTableZoom from '../lib/useTableZoom.js';
-import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal } from '../components/bendahara/head-data.js';
+import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal, DRPP_ROW_MARKS } from '../components/bendahara/head-data.js';
 import { anggaranSebabLabel, anggaranTandaMak, tandaMakPesan } from '../components/verifikasi/head-data.js';
 import { sortTableRows } from '../lib/tableSort.js';
 
@@ -537,9 +537,7 @@ export function TableKelola(props) {
                 return 'inherit';
             }
             if (tableType !== 'aksi-drpp') return 'inherit';
-            if (getCheckData[0] === 'colored') return 'var(--theme-fill-f3b5b5, #F3B5B5)'; // Light red
-            if (getCheckData[0] === 'color-purple') return 'var(--theme-fill-ffa500, #FFA500)'; // Light orange
-            return 'inherit';
+            return DRPP_ROW_MARKS.get(getCheckData[0])?.background ?? 'inherit';
         };
 
         return (
@@ -1394,7 +1392,7 @@ function renderDaftarDrpp(row, onViewDrpp) {
     </div>;
 }
 
-const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, span, hiddenDetail, onView, onViewPajak, onViewDrpp, onEdit, onDelete }) {
+const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, summaryColumns, span, hiddenDetail, onView, onViewDrpp, onEdit, onDelete }) {
     const [open, setOpen] = useState(false);
     const status = daftarStatusStyle(row.status);
     const promoted = (summaryColumns ?? extraColumns).map(column => column.field);
@@ -1402,9 +1400,6 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
     const taxWarning = row.masalahPajakDrpp?.length > 0 && (
         <div className="dp-tax-warning">
             <span className="dp-status" style={{ backgroundColor: taxStatus.bg, color: taxStatus.fg }}>Pajak Bermasalah</span>
-            <Button size="small" onClick={() => onViewPajak(row)} sx={{ textTransform: "none", alignSelf: "start" }}>
-                Lihat Masalah Pajak
-            </Button>
         </div>
     );
 
@@ -1445,13 +1440,13 @@ const DaftarRow = memo(function DaftarRow({ row, jenisColumns, extraColumns, sum
                 </>}
                 <td>
                     <div className="dp-actions">
-                        {row.locked
-                            ? <Tooltip title="Lihat detail" arrow>
+                        {(row.locked || row.showView) &&
+                            <Tooltip title="Lihat detail" arrow>
                                 <IconButton size="small" aria-label="Lihat detail pengajuan" onClick={() => onView(row)}>
                                     <RemoveRedEyeIcon sx={{ fontSize: 21, color: "var(--theme-ink-00204a, #00204A)" }} />
                                 </IconButton>
-                            </Tooltip>
-                            : <>
+                            </Tooltip>}
+                        {!row.locked && <>
                                 <Tooltip title="Ubah pengajuan" arrow>
                                     <IconButton size="small" aria-label="Ubah pengajuan" onClick={() => onEdit(row)}>
                                         <EditIcon sx={{ fontSize: 21, color: "var(--theme-ink-d9a33b, #D9A33B)" }} />
@@ -1507,7 +1502,6 @@ DaftarRow.propTypes = {
     summaryColumns: PropTypes.array,
     span: PropTypes.number.isRequired,
     onView: PropTypes.func.isRequired,
-    onViewPajak: PropTypes.func.isRequired,
     onViewDrpp: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,
@@ -1515,7 +1509,7 @@ DaftarRow.propTypes = {
 
 export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerPage, rowsPerPageOptions,
                                        jenisColumns = [], extraColumns, summaryColumns, hiddenDetail = [], onPageChange,
-                                       onRowsPerPageChange, onView, onViewPajak, onViewDrpp, onEdit, onDelete, sort, onSort,
+                                       onRowsPerPageChange, onView, onViewDrpp, onEdit, onDelete, sort, onSort,
                                        emptyMessage = "Belum ada pengajuan." }) {
     const tableZoom = useTableZoom("daftar-pengajuan:daftar");
     const scale = tableZoom.zoom / 100;
@@ -1574,7 +1568,7 @@ export function TableDaftarPengajuan({ rows, loading, page, totalPages, rowsPerP
                                 : rows.map(row => (
                                     <DaftarRow key={row.key} row={row} jenisColumns={jenisColumns} extraColumns={extraColumns}
                                         summaryColumns={summaryColumns} span={span}
-                                        hiddenDetail={hiddenDetail} onView={onView} onViewPajak={onViewPajak}
+                                        hiddenDetail={hiddenDetail} onView={onView}
                                         onViewDrpp={onViewDrpp} onEdit={onEdit} onDelete={onDelete} />
                                 ))}
                     </tbody>
@@ -1605,7 +1599,6 @@ TableDaftarPengajuan.propTypes = {
     }),
     onSort: PropTypes.func.isRequired,
     onView: PropTypes.func.isRequired,
-    onViewPajak: PropTypes.func.isRequired,
     onViewDrpp: PropTypes.func.isRequired,
     onEdit: PropTypes.func.isRequired,
     onDelete: PropTypes.func.isRequired,

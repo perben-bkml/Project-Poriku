@@ -1,8 +1,28 @@
+import { createHash, createHmac } from "node:crypto";
+import jwt from "jsonwebtoken";
 import { driveFileIdFromLink } from "./driveAttachment.js";
 
 export const DRPP_ANTRIAN_RANGE = "'Write Antrian'!A3:W";
 
 const trimmed = value => String(value ?? "").trim();
+
+const openedProofKey = secret => createHmac("sha256", secret).update("poriku:daftar-drpp-opened").digest();
+const openedProofSubject = ({userId, satker, year, workbook, noAntri, fileId}) =>
+    createHash("sha256").update(JSON.stringify([userId, satker, year, workbook, noAntri, fileId])).digest("base64url");
+
+export function signDrppOpenedProof(secret, context) {
+    return jwt.sign({}, openedProofKey(secret), {subject: openedProofSubject(context), expiresIn: "5m"});
+}
+
+export function verifyDrppOpenedProof(secret, context, proof) {
+    if (typeof proof !== "string" || !proof) return false;
+    try {
+        jwt.verify(proof, openedProofKey(secret), {algorithms: ["HS256"], subject: openedProofSubject(context)});
+        return true;
+    } catch {
+        return false;
+    }
+}
 
 // Column W keeps an empty line for each numbered DRPP without a PDF.
 export function aksiDrppLinkEntries(numbers, links) {

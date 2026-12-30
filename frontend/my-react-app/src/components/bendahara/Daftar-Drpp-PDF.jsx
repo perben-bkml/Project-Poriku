@@ -34,12 +34,12 @@ export default function DaftarDrppPdf({ file, trackOpened, onOpened, onClose }) 
                 return;
             }
             try {
-                const {data} = await apiClient.get(endpoint, {
+                const {data, headers} = await apiClient.get(endpoint, {
                     params: {noAntri, fileId}, responseType: "blob", signal: controller.signal,
                 });
                 if (!controller.signal.aborted) {
                     url = URL.createObjectURL(data);
-                    setPreview({url});
+                    setPreview({url, openProof: headers["x-poriku-drpp-receipt"]});
                 }
             } catch (error) {
                 const message = await pdfError(error);
@@ -62,7 +62,7 @@ export default function DaftarDrppPdf({ file, trackOpened, onOpened, onClose }) 
         recording.current = true;
         setReceiptError("");
         try {
-            await apiClient.post(`${endpoint}/opened`, {noAntri, fileId});
+            await apiClient.post(`${endpoint}/opened`, {noAntri, fileId, openProof: preview.openProof});
             onOpened(file);
         } catch (error) {
             setReceiptError(error.response?.data?.message || "Status sudah dibuka gagal disimpan.");

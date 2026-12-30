@@ -28,7 +28,8 @@ import { kunciRealisasiTahun, REALISASI_LOCK, simpanSinkronRealisasi, sinkronkan
 import { driveAttachmentMatches, driveFileIdFromLink, hasAttachmentCellValue } from './lib/driveAttachment.js';
 import { changedDrppCells } from './lib/drppRows.js';
 import { DRPP_ANTRIAN_RANGE, aksiDrppLinkEntries, daftarDrppEntries, isDrppSubmission,
-    hasDaftarDrppFile, readDrppViewState, applyDrppViewState, recordDrppOpened } from './lib/daftarDrpp.js';
+    hasDaftarDrppFile, readDrppViewState, applyDrppViewState, recordDrppOpened,
+    signDrppOpenedProof, verifyDrppOpenedProof } from './lib/daftarDrpp.js';
 import { sheetsTransportOptions, withBackoff } from './lib/sheetsBackoff.js';
 import { cachedRequest } from './lib/requestCache.js';
 import { appendNumberedSheetRows, renumberSheetRows } from './lib/sheetRowNumbers.js';
@@ -69,6 +70,7 @@ const writeRanges = (client, spreadsheetId, data, valueInputOption = "RAW") =>
 const allowedOrigins = process.env.FRONTEND_ORIGIN 
     ? process.env.FRONTEND_ORIGIN.split(',') 
     : ['https://poriku.vercel.app', 'http://localhost:5173', 'http://localhost:3000'];
+const DRPP_OPEN_PROOF_HEADER = "X-Poriku-Drpp-Receipt";
 
 const corsOption = {
     origin: function (origin, callback) {
@@ -79,6 +81,7 @@ const corsOption = {
         }
     },
     credentials: true,
+    exposedHeaders: [DRPP_OPEN_PROOF_HEADER],
 }
 
 // Middleware
@@ -2220,68 +2223,79 @@ async function preparePjkRowColors(spreadsheetId, antrianRow, noAntri, payload) 
     }}));
 }
 
-// Find, get, and return existing data based on user input
 app.get("/bendahara/data-transaksi", async (req, res) => {
     try {
         const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
         if (!spreadsheetId) return;
         const transaksiKeyword = req.query.tableKeyword;
         const flowConfig = getAjuanFlow(req.query.flow);
-        // Finding keyword range with data from X & Y columns on the flow's table sheet.
-        // Both sheets keep the TRANS_ID marker in X/Y regardless of how wide their data is.
-        const matchRange = `'${flowConfig.tableSheet}'!X:Y`;
-
-        // Apply backoff strategy for finding keyword match
-        const matchResponse = await readRange(sheets, spreadsheetId, matchRange);
-
-        const matchResponseRows = matchResponse.data.values || [];
-        // Matching range with user inputted keyword
-        let keywordRow = null;  //To get the keyword row range. Used to grab table data later.
-        let keywordTableRow = null;
-        for (let i = 0; i < matchResponseRows.length; i++) {
-            if (matchResponseRows[i][0] === transaksiKeyword) {
-                keywordRow = i + 1 + 1; //Convert to 1-based row index. Add another +1 to exclude header when grabbing table data.
-                keywordTableRow = matchResponseRows[i][1];
-                break;
+        const includeDrppMarks = req.query.drppMarks === "true" && flowConfig.key === "gup";
+        const tableSheet = `'${flowConfig.tableSheet}'`;
+        const matchRange = `${tableSheet}!X:Y`;
+        let drppMarksAvailable = includeDrppMarks;
+        let markerRows;
+        if (includeDrppMarks) res.set("Cache-Control", "private, no-store");
+        if (includeDrppMarks && req.viewer.role === "user") {
+            const {data: {valueRanges}} = await readRanges(sheets, spreadsheetId, [
+                matchRange, `'${flowConfig.antrianSheet}'!A3:L`, "'Monitoring DRPP'!B3:I",
+            ]);
+            const [markers, submissions, monitoring] = valueRanges;
+            const originals = (submissions.values || []).filter(row => `TRANS_ID:${trimmed(row[0])}` === transaksiKeyword);
+            const [source] = originals;
+            if (originals.length !== 1 || !isDrppSubmission(source) || !filled(source[11]) || source[11] !== req.viewer.name) {
+                return res.status(404).json({error: "Pengajuan tidak ditemukan."});
             }
+            const key = drppPajakKey(source[0], source[11]);
+            drppMarksAvailable = (monitoring.values || []).some(row => drppPajakKey(row[0], row[2]) === key
+                && statusPajakBermasalah(row[6], row[7]));
+            markerRows = markers.values || [];
+        } else {
+            const {data} = await readRange(sheets, spreadsheetId, matchRange);
+            markerRows = data.values || [];
         }
-        if (!keywordRow || !keywordTableRow){
-            return res.status(400).json({ error: "Keyword not found" })
+
+        const markerIndex = markerRows.findIndex(row => row[0] === transaksiKeyword);
+        const markerCount = markerRows[markerIndex]?.[1];
+        if (markerIndex < 0 || !markerCount) {
+            return res.status(400).json({error: "Keyword not found"});
         }
-        // Fetch entire table data based on table row data
-        let endKeywordTableRow = parseInt(keywordRow) + parseInt(keywordTableRow) - 1; //Adjusting matchResponseRows data so it target rows instead of telling how many rows exist.
-        const keywordTableRange = `'${flowConfig.tableSheet}'!A${keywordRow}:${getColumnLetter(flowConfig.tableColumnCount - 1)}${endKeywordTableRow}`;
+        const changedBlock = () => res.status(409).json({error: "Tabel pengajuan berubah. Buka ulang detail pengajuan."});
+        if (drppMarksAvailable && (!Number.isSafeInteger(Number(markerCount)) || Number(markerCount) < 1
+            || markerRows.findLastIndex(row => row[0] === transaksiKeyword) !== markerIndex)) {
+            return changedBlock();
+        }
+        const keywordRow = markerIndex + 2;
+        const endKeywordTableRow = keywordRow + parseInt(markerCount) - 1;
+        // The X/Y header detects table moves between the two reads.
+        const keywordTableRange = drppMarksAvailable
+            ? `${tableSheet}!A${keywordRow - 1}:Y${endKeywordTableRow}`
+            : `${tableSheet}!A${keywordRow}:${getColumnLetter(flowConfig.tableColumnCount - 1)}${endKeywordTableRow}`;
+        const {data: table} = await readRange(sheets, spreadsheetId, keywordTableRange,
+            {majorDimension: "ROWS", valueRenderOption: "UNFORMATTED_VALUE"});
 
-        // Apply backoff strategy for getting table data
-        const keywordTableRespose = await withBackoff(async () => {
-            return await sheets.spreadsheets.values.get({ 
-                spreadsheetId, 
-                range: keywordTableRange, 
-                majorDimension: "ROWS",  // Ensure data is returned row-wise
-                valueRenderOption: "UNFORMATTED_VALUE",  // Ensures empty cells are included
-            });
-        });
+        let rows = table.values || [];
+        let drppRowMarks;
+        if (drppMarksAvailable) {
+            const [header, ...contents] = rows;
+            if (header?.[23] !== transaksiKeyword || Number(header[24]) !== Number(markerCount)
+                || contents.some(row => String(row[23] ?? "").startsWith("TRANS_ID:"))) return changedBlock();
+            rows = contents;
+            drppRowMarks = rows.map(row => ["colored", "color-purple"].includes(row[22]) ? row[22] : "");
+        }
 
-        let keywordTableData = keywordTableRespose.data.values || [];
-        // Pad every row out to the flow's table width
-        const num_Columns = flowConfig.tableColumnCount;
-        keywordTableData = keywordTableData.map(row => {
-            while (row.length < num_Columns) {
-                row.push("");
-            }
-            return row;
-        })
+        const keywordTableData = rows.map(row =>
+            Array.from({length: flowConfig.tableColumnCount}, (_, index) => row[index] ?? ""));
 
         const rowColors = req.query.pjkColors === "true"
             ? await readPjkRowColors(spreadsheetId, flowConfig, keywordRow, endKeywordTableRow, keywordTableData)
             : undefined;
 
-        // Return back to only the grabbed table to frontend
         res.json({
             data: keywordTableData,
             keywordRowPos: keywordRow - 1,
             keywordEndRow: endKeywordTableRow,
             tandaMak: await tandaiMak(req, keywordTableData),
+            ...(drppRowMarks ? {drppRowMarks} : {}),
             ...(rowColors ? {rowColors: {colors: rowColors.colors, revision: rowColors.revision}} : {}),
         })
     } catch (error) {
@@ -4869,13 +4883,14 @@ function readDrppPdf(fileId) {
     return drppDownloads.get(fileId);
 }
 
-async function sendDrppPdf(res, fileId, tokenName) {
+async function sendDrppPdf(res, fileId, tokenName, openProof) {
     if (!await requireGajiDriveReady(res, tokenName)) return;
     try {
         const pdf = await readDrppPdf(fileId);
         if (pdf.length > DRPP_PDF_MAX_BYTES || !pdf.subarray(0, 1024).includes("%PDF-")) {
             return res.status(422).json({ message: "Berkas DRPP harus berupa PDF dengan ukuran maksimal 10 MB." });
         }
+        if (openProof) res.set(DRPP_OPEN_PROOF_HEADER, openProof);
         return res.set("X-Content-Type-Options", "nosniff").type("application/pdf").send(pdf);
     } catch (error) {
         console.error("Gagal membaca PDF DRPP dari Drive:", error.response?.status || error.code || error.name);
@@ -4883,7 +4898,7 @@ async function sendDrppPdf(res, fileId, tokenName) {
     }
 }
 
-async function authorizedDaftarDrpp(req, res, {noAntri, fileId}) {
+async function authorizedDaftarDrpp(req, res, {noAntri, fileId, openProof}, acceptOpenProof = false) {
     res.set("Cache-Control", "private, no-store");
     if (typeof noAntri !== "string" || !filled(noAntri) || typeof fileId !== "string" || !/^[\w-]+$/.test(fileId)) {
         res.status(400).json({message: "Identitas pengajuan atau PDF DRPP tidak valid."});
@@ -4891,19 +4906,23 @@ async function authorizedDaftarDrpp(req, res, {noAntri, fileId}) {
     }
     const workbook = requireSpreadsheetId(req, res, "AJUAN");
     if (!workbook) return null;
-    // Recheck the current attachment and Satker, even if the table still shows an old link.
+    const attachment = {workbook, noAntri: trimmed(noAntri), fileId, year: getRequestYear(req),
+        userId: req.viewer.id, satker: req.viewer.name};
+    if (acceptOpenProof && verifyDrppOpenedProof(process.env.JWT_SECRET, attachment, openProof)) return attachment;
     const {data} = await readRange(sheets, workbook, DRPP_ANTRIAN_RANGE);
-    if (!hasDaftarDrppFile(data.values || [], req.viewer, trimmed(noAntri), fileId)) {
+    if (!hasDaftarDrppFile(data.values || [], req.viewer, attachment.noAntri, fileId)) {
         res.status(404).json({message: "PDF DRPP tidak ditemukan pada pengajuan ini. Muat ulang daftar."});
         return null;
     }
-    return {workbook, noAntri: trimmed(noAntri), fileId};
+    return attachment;
 }
 
 app.get("/bendahara/daftar-pengajuan/drpp-pdf", async (req, res) => {
     try {
         const attachment = await authorizedDaftarDrpp(req, res, req.query);
-        if (attachment) await sendDrppPdf(res, attachment.fileId, "Token PDF DRPP Daftar Pengajuan");
+        if (!attachment) return;
+        const openProof = req.viewer.role === "user" ? signDrppOpenedProof(process.env.JWT_SECRET, attachment) : undefined;
+        await sendDrppPdf(res, attachment.fileId, "Token PDF DRPP Daftar Pengajuan", openProof);
     } catch (error) {
         console.error("Gagal membuka PDF DRPP Daftar Pengajuan:", error.code || error.name);
         res.status(500).json({message: "PDF DRPP gagal dibuka. Silakan coba lagi."});
@@ -4911,12 +4930,11 @@ app.get("/bendahara/daftar-pengajuan/drpp-pdf", async (req, res) => {
 });
 
 app.post("/bendahara/daftar-pengajuan/drpp-pdf/opened", async (req, res) => {
-    // Master admins bypass the route table but have no Satker receipt to record.
     if (req.viewer.role !== "user") return res.status(403).json({message: "Akses ditolak."});
     try {
-        const attachment = await authorizedDaftarDrpp(req, res, req.body || {});
+        const attachment = await authorizedDaftarDrpp(req, res, req.body || {}, true);
         if (!attachment) return;
-        await recordDrppOpened(sql, {...attachment, userId: req.viewer.id, year: getRequestYear(req)});
+        await recordDrppOpened(sql, attachment);
         res.sendStatus(204);
     } catch (error) {
         console.error("Gagal menyimpan status PDF DRPP Daftar Pengajuan:", error.code || error.name);

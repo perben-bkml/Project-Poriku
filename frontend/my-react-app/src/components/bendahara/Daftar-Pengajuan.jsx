@@ -73,7 +73,7 @@ const TABS = [
 
 // Canonical 'Write Antrian' indices. 20+ are appended server-side past ANTRIAN_ROW_WIDTH,
 // so every index below keeps its meaning on both antrian sheets.
-function toTableRow(data, pending, lastPage, readOnly) {
+function toTableRow(data, pending, lastPage, readOnly, showView) {
     // Lampiran (19) is the Bupot on a GUP/PTUP row and the PJK on every other jenis, whose
     // PJK index the server just copies from it. Same split Buat-Pengajuan.jsx makes.
     const isGup = data[20] === "gup";
@@ -114,6 +114,7 @@ function toTableRow(data, pending, lastPage, readOnly) {
         hasilVerifPending: pending.has(String(data[24])),
         // OK Catatan keeps the row editable. Bendahara's verdicts determine the edit mode for GUP/PTUP.
         locked: readOnly || (statusLocked && !hasPjkCorrection),
+        showView,
         deleteLocked: readOnly || statusLocked || hasPjkCorrection,
         // Shape Bendahara-Page's handleInvisibleComponent destructures
         passData: {
@@ -143,7 +144,6 @@ function DaftarPengajuan(props){
     const [showDrppList, setShowDrppList] = useState(false);
     const [drppPreview, setDrppPreview] = useState(null);
     const [openedDrpp, setOpenedDrpp] = useState(new Set());
-    const [pajakDetailKey, setPajakDetailKey] = useState(null);
     const [filterSelect, setFilterSelect] = useMenuFilter("daftar-pengajuan:filterSelect", "")
     const [cariInput, setCariInput] = useMenuFilter("daftar-pengajuan:cariInput", "")
     const [cariNomor, setCariNomor] = useMenuFilter("daftar-pengajuan:cariNomor", "")
@@ -307,11 +307,11 @@ function DaftarPengajuan(props){
     }, [pending, currentPage, fetchAntrianData]);
 
     const rows = useMemo(() => antrianData.map(data => {
-        const row = toTableRow(data, pending, currentPage, isAdmin);
+        const row = toTableRow(data, pending, currentPage, isAdmin, isPajakTab);
         row.drppFiles = row.drppFiles.map(file => openedDrpp.has(drppReceiptKey(year, row.id, file.fileId))
             ? {...file, status: "opened"} : file);
         return row;
-    }), [antrianData, pending, currentPage, isAdmin, year, openedDrpp]);
+    }), [antrianData, pending, currentPage, isAdmin, isPajakTab, year, openedDrpp]);
     const newDrppGroups = useMemo(() => (drppSummary?.groups || []).map(group => ({...group,
         entries: group.entries.filter(file => !openedDrpp.has(drppReceiptKey(year, group.noAntri, file.fileId))),
     })).filter(group => group.entries.length), [drppSummary, openedDrpp, year]);
@@ -321,9 +321,6 @@ function DaftarPengajuan(props){
     const markDrppOpened = useCallback(file => {
         setOpenedDrpp(opened => new Set(opened).add(drppReceiptKey(file.year, file.noAntri, file.fileId)));
     }, []);
-    const pajakDetail = rows.find(row => row.key === pajakDetailKey && row.masalahPajakDrpp.length > 0);
-    const openPajakDetail = useCallback(row => setPajakDetailKey(row.key), []);
-    const closePajakDetail = () => setPajakDetailKey(null);
 
     // Handling Pagination Change
     const handlePaginationChange = useCallback((event, value) => setCurrentPage(value), []);
@@ -337,7 +334,6 @@ function DaftarPengajuan(props){
     }, [setSort]);
 
     const selectTab = useCallback((value) => {
-        setPajakDetailKey(null);
         if (value !== kategori) setSort(null);
         setKategori(value);
         setJenis("");
@@ -352,7 +348,9 @@ function DaftarPengajuan(props){
     }, [setRowsPerPage]);
 
     const { invisible } = props;
-    const openDetail = useCallback((row) => invisible("detail-pengajuan", row.passData)(), [invisible]);
+    const openDetail = useCallback((row) => invisible("detail-pengajuan", isPajakTab
+        ? {...row.passData, masalahPajakDrpp: row.masalahPajakDrpp}
+        : row.passData)(), [invisible, isPajakTab]);
     const openEdit = useCallback((row) => invisible("edit-pengajuan", row.passData)(), [invisible]);
 
     // Handle delete button Popup
@@ -526,7 +524,6 @@ function DaftarPengajuan(props){
                 onPageChange={handlePaginationChange}
                 onRowsPerPageChange={handleRowsPerPageChange}
                 onView={openDetail}
-                onViewPajak={openPajakDetail}
                 onViewDrpp={openDrppPreview}
                 emptyMessage={isPajakTab ? "Tidak ada pengajuan dengan masalah pajak untuk filter ini." : undefined}
                 onEdit={openEdit}
@@ -556,28 +553,6 @@ function DaftarPengajuan(props){
             </Dialog>
             {drppPreview && <DaftarDrppPdf file={drppPreview} trackOpened={!isAdmin} onOpened={markDrppOpened}
                 onClose={() => setDrppPreview(null)} />}
-            <Dialog open={Boolean(pajakDetail)} onClose={closePajakDetail} fullWidth maxWidth="sm"
-                    aria-labelledby="daftar-masalah-pajak-title">
-                <DialogTitle id="daftar-masalah-pajak-title">Masalah Pajak Pengajuan {pajakDetail?.id}</DialogTitle>
-                <DialogContent dividers>
-                    <Stack spacing={2} divider={<Divider flexItem />}>
-                        {pajakDetail?.masalahPajakDrpp.map((issue, index) => (
-                            <div key={`${issue.no}-${issue.drpp}-${index}`}>
-                                <Typography component="h3" variant="subtitle1" fontWeight={700}>
-                                    {issue.drpp ? `DRPP ${issue.drpp}` : `Baris Monitoring DRPP ${issue.no}`}
-                                </Typography>
-                                <Typography variant="body2">Pungut Pajak · {issue.pungutan || "—"}</Typography>
-                                <Typography variant="body2">Setor Pajak · {issue.setoran || "—"}</Typography>
-                                <Typography variant="body2" fontWeight={700} sx={{ mt: 1 }}>Catatan Pemeriksaan</Typography>
-                                <Typography variant="body2" sx={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                                    {issue.catatan || "Catatan pemeriksaan belum tersedia."}
-                                </Typography>
-                            </div>
-                        ))}
-                    </Stack>
-                </DialogContent>
-                <DialogActions><Button onClick={closePajakDetail}>Tutup</Button></DialogActions>
-            </Dialog>
             {isDelPopup && <Popup type="delete" whenCancel={closeDelPopup} whenDel={handleDelPengajuan}/>}
         </div>
         </>

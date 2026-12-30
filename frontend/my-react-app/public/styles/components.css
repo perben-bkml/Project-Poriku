@@ -1815,6 +1815,21 @@ th:not([aria-sort]) .dp-sort-header svg {
     overflow-wrap: break-word;
 }
 
+.ajuan-info-pajak {
+    list-style: none;
+}
+
+.ajuan-info-pajak li + li {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--theme-border, #C7CDD8);
+}
+
+.ajuan-info-pajak p {
+    margin: 4px 0 0;
+    white-space: pre-wrap;
+}
+
 /* Styling Lihat-Antrian */
 .lihat-antri-table {
     margin: auto;

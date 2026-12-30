@@ -54,28 +54,25 @@ export default function AksiDrpp(props) {
         { value: 'Pajak Manual', label: 'Pajak Manual', color: "var(--theme-surface-raised, #3D3630)", textcolor: "var(--theme-ink-c7b6a7, #C7B6A7)" },
     ]
 
-    async function fetchAntrianTable() {
+    async function fetchAntrianTable(signal) {
         try {
-            setIsTableLoading(true)
-            const tableKeyword = `TRANS_ID:${props.fulldata[1]}`
-            const response = await apiClient.get('/bendahara/data-transaksi', { params: { tableKeyword } })
-            if (response.status === 200) {
-                setTableData(response.data.data || []);
-                if (response.data.keywordRowPos) {
-                    const tablePos = { startRow: response.data.keywordRowPos, endRow: response.data.keywordEndRow }
-                    const result = await apiClient.get('/bendahara/cek-drpp', { params: tablePos} )
-                    if (result.status === 200) {
-                        setColoredRow(result.data.data || []);
-                        setIsTableLoading(false)
-                    }
-                }
-                else {
-                    setIsTableLoading(false)
-                }
-
+            setIsTableLoading(true);
+            const tableKeyword = `TRANS_ID:${props.fulldata[1]}`;
+            const {data} = await apiClient.get('/bendahara/data-transaksi', {params: {tableKeyword, drppMarks: true}, signal});
+            let colors = data.drppRowMarks?.map(mark => [mark]);
+            if (!colors && data.keywordRowPos) {
+                const params = {startRow: data.keywordRowPos, endRow: data.keywordEndRow};
+                const legacy = await apiClient.get('/bendahara/cek-drpp', {params, signal});
+                colors = legacy.data.data;
             }
+            if (signal.aborted) return;
+            const rows = data.data || [];
+            setTableData(rows);
+            setColoredRow(rows.map((_, index) => colors?.[index] || [""]));
         } catch (error) {
-            console.log("Failed sending Keyword.", error)
+            if (!signal.aborted) console.log("Failed sending Keyword.", error);
+        } finally {
+            if (!signal.aborted) setIsTableLoading(false);
         }
     }
 
@@ -105,14 +102,14 @@ export default function AksiDrpp(props) {
     }, [props.fulldata]);
 
     useEffect(() => {
-        fetchAntrianTable();
-        // Sheets trims trailing empty cells - default to "" so the controlled
-        // inputs below never flip to uncontrolled
+        const controller = new AbortController();
+        fetchAntrianTable(controller.signal);
         setPajakStatus({
             pungutan: props.fulldata[7] || "",
             setoran: props.fulldata[8] || "",
             catatan: props.fulldata[10] || "",
         });
+        return () => controller.abort();
     }, [])
 
     useEffect(() => {
@@ -130,12 +127,6 @@ export default function AksiDrpp(props) {
         }
     }, [pajakStatus.pungutan, pajakStatus.setoran]);
 
-
-    useEffect(() => {
-        if (tableData.length > 0 && coloredRow.length === 0) {
-            setColoredRow(() => tableData.map(() => [""]));
-        }
-    }, [tableData.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
     //Handle Select Changes
     function handleInputChange(event){

@@ -4,7 +4,7 @@ import apiClient from "../../lib/apiClient";
 
 // Import Components
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
-import { columns, jenisPengajuan, subjenisPengajuan, jenisTabelPenuh, jenisTanpaTabel, jenisBanyakBaris, ringkasColumns, ringkasLabels, jenisValueFromLabel, daftarStatusStyle } from "./head-data.js";
+import { columns, jenisPengajuan, subjenisPengajuan, jenisTabelPenuh, jenisTanpaTabel, jenisBanyakBaris, ringkasColumns, ringkasLabels, jenisValueFromLabel, daftarStatusStyle, DRPP_ROW_MARKS } from "./head-data.js";
 
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
 import { SubmitButton, UploadButton } from "../../ui/buttons.jsx";
@@ -43,6 +43,7 @@ function BuatPengajuan(props) {
     //State
     const [rowNum, setRowNum] = useState(1);
     const [tableData, setTableData] = useState([initialRow]);
+    const [drppRowMarks, setDrppRowMarks] = useState([]);
     const [mouseSelectRange, setMouseSelectRange] = useState({start: null, end:null});
     const [isSelecting, setIsSelecting] = useState(false);
 
@@ -122,6 +123,8 @@ function BuatPengajuan(props) {
         && String(statusPengajuan ?? "").trim().replace(/\s+/g, " ").toLowerCase() === "sudah sp2d";
     const catatanBendahara = rowFlow === "gup" ? props.passedData?.[13] : "";
     const catatanPjk = rowFlow === "gup" ? props.passedData?.[14] : props.passedData?.[13];
+    const masalahPajakDrpp = props.passedData?.[18];
+    const showMasalahPajak = componentType === "lihat" && masalahPajakDrpp?.length > 0;
     const bupotLink = rowFlow === "gup" ? (props.passedData?.[9] || "") : "";
     const pjkLink = props.passedData?.[11] || (rowFlow && rowFlow !== "gup" ? props.passedData?.[9] || "" : "");
     const activeColumns = useMemo(
@@ -167,13 +170,15 @@ function BuatPengajuan(props) {
         return () => debouncedResize.cancel();
     }, []);
 
-    //Fetching table data from backend to be shown
-    async function fetchAntrianTable() {
+    async function fetchAntrianTable(signal) {
         try {
             setIsLoading2(true);
+            setDrppRowMarks([]);
             const tableKeyword = `TRANS_ID:${props.passedData[0]}`
-            const response = await apiClient.get('/bendahara/data-transaksi', { params: { tableKeyword, flow: rowFlow } })
-            if (response.status === 200) {
+            const params = { tableKeyword, flow: rowFlow };
+            if (showMasalahPajak && rowFlow === "gup") params.drppMarks = true;
+            const response = await apiClient.get('/bendahara/data-transaksi', { params, signal });
+            if (!signal.aborted && response.status === 200) {
                 setTabelAda(true);
                 // The verifikasi sheet stores only the ringkas columns, but every row held
                 // in state is full width - scatter them back to the positions they edit at
@@ -186,6 +191,7 @@ function BuatPengajuan(props) {
                         return full;
                     });
                 setTableData(rows);
+                setDrppRowMarks(response.data.drppRowMarks || []);
                 setRowNum(rows.length);
                 setKeywordRowPos(response.data.keywordRowPos)
                 setKeywordEndRow(response.data.keywordEndRow)
@@ -193,22 +199,24 @@ function BuatPengajuan(props) {
                     resizeAllTextareas();
                 }, 0);
             }
-            setIsLoading2(false);
         } catch (error) {
-            // 400 here means the pengajuan predates its jenis having a table
-            setTabelAda(false);
-            console.log("Failed sending Keyword.", error)
+            if (!signal.aborted) {
+                setTabelAda(false);
+                console.log("Failed sending Keyword.", error);
+            }
+        } finally {
+            if (!signal.aborted) setIsLoading2(false);
         }
-        setIsLoading2(false);
     }
     useEffect(() => {
         setSubjenis(componentType === "buat" ? "" : props.passedData?.[15] || "");
         setSubjenisError("");
         setTanggalGupError("");
 
-        // LS Pegawai and LS Platform never wrote a table block, so there is nothing to fetch
         if (componentType !== "buat" && !isTanpaTabel) {
-            fetchAntrianTable();
+            const controller = new AbortController();
+            fetchAntrianTable(controller.signal);
+            return () => controller.abort();
         }
     }, [componentType, isTanpaTabel, props.passedData]);
 
@@ -1100,8 +1108,11 @@ function BuatPengajuan(props) {
                             {/* Render rows directly without FixedSizeList to avoid DOM nesting issues */}
                             {tableData.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage).map((row, rowIndex) => {
                                 const actualRowIndex = page * rowsPerPage + rowIndex;
+                                const marker = showMasalahPajak ? DRPP_ROW_MARKS.get(drppRowMarks[actualRowIndex]) : undefined;
                                 return (
-                                    <TableRow key={actualRowIndex}>
+                                    <TableRow key={actualRowIndex} aria-label={marker ? `Baris ${actualRowIndex + 1}, ${marker.label}` : undefined}
+                                        sx={marker ? {backgroundColor: marker.background,
+                                            "& td.table-cell textarea": {backgroundColor: "transparent"}} : undefined}>
                                         {activeColumns.map((colIndex) => (
                                             <TableCell className={`table-cell ${isCellSelected(actualRowIndex, colIndex) ? "selected-cell" : ""}`}
                                                 key={colIndex}
@@ -1175,7 +1186,9 @@ function BuatPengajuan(props) {
         numberFormats,
         activeColumns,
         bisaAturBaris,
-        isTabelPenuh
+        isTabelPenuh,
+        drppRowMarks,
+        showMasalahPajak
     ]);
 
     return (
@@ -1195,8 +1208,22 @@ function BuatPengajuan(props) {
                     <span className="ajuan-info-label">Catatan Bendahara:</span>
                     <p className="ajuan-info-catatan">{catatanBendahara || "\u2014"}</p>
                 </>}
-                <span className="ajuan-info-label">Catatan Verifikator PJK:</span>
-                <p className="ajuan-info-catatan">{catatanPjk || "\u2014"}</p>
+                {showMasalahPajak ? <>
+                    <span className="ajuan-info-label">Masalah Pajak:</span>
+                    <ul className="ajuan-info-catatan ajuan-info-pajak" aria-label="Masalah Pajak">
+                        {masalahPajakDrpp.map(({no, drpp, pungutan, setoran, catatan}, index) => (
+                            <li key={`${no}-${drpp}-${index}`}>
+                                <strong>{drpp ? `DRPP ${drpp}` : `Baris Monitoring DRPP ${no}`}</strong>
+                                <div>Pungut Pajak · {pungutan || "—"}</div>
+                                <div>Setor Pajak · {setoran || "—"}</div>
+                                <p>{catatan || "Catatan pemeriksaan belum tersedia."}</p>
+                            </li>
+                        ))}
+                    </ul>
+                </> : <>
+                    <span className="ajuan-info-label">Catatan Verifikator PJK:</span>
+                    <p className="ajuan-info-catatan">{catatanPjk || "\u2014"}</p>
+                </>}
             </div>))
             }
             <div className="pengajuan-content">
@@ -1345,7 +1372,14 @@ function BuatPengajuan(props) {
 BuatPengajuan.propTypes = {
     passedData: PropTypes.arrayOf(PropTypes.oneOfType([
         PropTypes.string,
-        PropTypes.number
+        PropTypes.number,
+        PropTypes.arrayOf(PropTypes.shape({
+            no: PropTypes.string,
+            drpp: PropTypes.string,
+            pungutan: PropTypes.string,
+            setoran: PropTypes.string,
+            catatan: PropTypes.string,
+        })),
     ])),
     type: PropTypes.string,
     changeComponent: PropTypes.func,

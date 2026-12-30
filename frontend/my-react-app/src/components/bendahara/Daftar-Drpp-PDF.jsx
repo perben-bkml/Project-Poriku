@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import PropTypes from "prop-types";
-import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from "@mui/material";
+import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Stack } from "@mui/material";
+import DownloadOutlinedIcon from "@mui/icons-material/DownloadOutlined";
+import PictureAsPdfOutlinedIcon from "@mui/icons-material/PictureAsPdfOutlined";
 import apiClient from "../../lib/apiClient.js";
 import { getSelectedYear } from "../../lib/selectedYear.js";
 
@@ -68,26 +70,36 @@ export default function DaftarDrppPdf({ file, trackOpened, onOpened, onClose }) 
         }
     }
 
-    const title = `DRPP ${number} · No. Antri ${noAntri}`;
+    const documentLabel = `DRPP ${number} · No. Antri ${noAntri}`;
     return (
-        <Dialog open onClose={onClose} fullWidth maxWidth="lg" aria-labelledby="daftar-drpp-preview-title">
-            <DialogTitle id="daftar-drpp-preview-title">{title}</DialogTitle>
+        <Dialog open onClose={onClose} fullWidth maxWidth="lg" classes={{ paper: "fa-detail-dialog" }}
+            aria-labelledby="daftar-drpp-preview-title" aria-describedby="daftar-drpp-preview-document">
+            <div className="fa-detail-heading">
+                <span className="fa-detail-heading-icon"><PictureAsPdfOutlinedIcon aria-hidden="true" /></span>
+                <div className="fa-detail-heading-text">
+                    <DialogTitle id="daftar-drpp-preview-title">Pratinjau PDF DRPP</DialogTitle>
+                    <p id="daftar-drpp-preview-document">{documentLabel}</p>
+                </div>
+            </div>
             <DialogContent dividers>
                 <Stack spacing={2}>
-                    {preview.loading && <span role="status">Memuat PDF DRPP…</span>}
+                    {preview.loading && <div className="fa-detail-progress" role="status">
+                        <CircularProgress size={18} aria-hidden="true" /> Memuat PDF DRPP…
+                    </div>}
                     {preview.error && <Alert severity="error" action={
                         <Button color="inherit" onClick={() => { setPreview({loading: true}); setAttempt(value => value + 1); }}>Coba lagi</Button>
                     }>{preview.error}</Alert>}
                     {receiptError && <Alert severity="warning" action={
                         <Button color="inherit" onClick={recordOpened}>Coba lagi</Button>
                     }>{receiptError}</Alert>}
-                    {preview.url && <iframe title={title} src={preview.url} onLoad={recordOpened}
-                        style={{width: "100%", height: "min(70dvh, 850px)", border: 0}} />}
+                    {preview.url && <iframe className="dp-drpp-preview-frame" title={documentLabel}
+                        src={preview.url} onLoad={recordOpened} />}
                 </Stack>
             </DialogContent>
             <DialogActions>
-                {preview.url && <Button component="a" href={preview.url} download={`DRPP ${number}.pdf`}>Unduh PDF</Button>}
                 <Button color="inherit" onClick={onClose}>Tutup</Button>
+                {preview.url && <Button component="a" variant="contained" disableElevation startIcon={<DownloadOutlinedIcon />}
+                    href={preview.url} download={`DRPP ${number}.pdf`}>Unduh PDF</Button>}
             </DialogActions>
         </Dialog>
     );

@@ -1356,6 +1356,15 @@ th:not([aria-sort]) .dp-sort-header svg {
     color: var(--theme-muted, #626D7D);
 }
 
+.dp-drpp-preview-frame {
+    display: block;
+    width: 100%;
+    height: clamp(12rem, calc(100dvh - 17rem), 53rem);
+    border: 1px solid var(--theme-border, #E1E7EF);
+    border-radius: 10px;
+    background: var(--theme-surface-raised, #F1F5FB);
+}
+
 .dp-detail-notes {
     margin-top: 16px;
     display: grid;

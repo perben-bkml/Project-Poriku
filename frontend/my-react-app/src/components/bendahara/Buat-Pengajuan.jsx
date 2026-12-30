@@ -96,6 +96,8 @@ function BuatPengajuan(props) {
     // when the edit is saved
     const [removePjk, setRemovePjk] = useState(false);
     const [correctionError, setCorrectionError] = useState("");
+    const [pajakRepairError, setPajakRepairError] = useState("");
+    const [savingPajakRepair, setSavingPajakRepair] = useState(false);
     const isPjkCorrection = props.type === "edit" && props.passedData?.[16] === "pjk-correction";
     const correctionLink = props.passedData?.[17] || "";
 
@@ -125,6 +127,7 @@ function BuatPengajuan(props) {
     const catatanPjk = rowFlow === "gup" ? props.passedData?.[14] : props.passedData?.[13];
     const masalahPajakDrpp = props.passedData?.[18];
     const showMasalahPajak = componentType === "lihat" && masalahPajakDrpp?.length > 0;
+    const canRepairPajak = showMasalahPajak && user.role === "user";
     const bupotLink = rowFlow === "gup" ? (props.passedData?.[9] || "") : "";
     const pjkLink = props.passedData?.[11] || (rowFlow && rowFlow !== "gup" ? props.passedData?.[9] || "" : "");
     const activeColumns = useMemo(
@@ -1080,6 +1083,22 @@ function BuatPengajuan(props) {
             setIsLoading(false);
         }
     }
+    async function handlePajakRepair() {
+        if (savingPajakRepair) return;
+        setPajakRepairError("");
+        setSavingPajakRepair(true);
+        try {
+            await apiClient.post("/bendahara/daftar-pengajuan/perbaikan-pajak", {
+                noAntri: String(props.passedData[0]), issues: masalahPajakDrpp,
+            });
+            props.invisible(props.fallbackTo, {lastPage: 1})();
+        } catch (error) {
+            setPajakRepairError(error.response?.data?.message || "Perbaikan pajak gagal disimpan. Silakan coba lagi.");
+        } finally {
+            setSavingPajakRepair(false);
+        }
+    }
+
     // Memoize the table component to prevent unnecessary re-renders
     const TableComponent = useMemo(() => {
         return (
@@ -1352,13 +1371,15 @@ function BuatPengajuan(props) {
                         <SubmitButton value="Kirim Pengajuan" name="submit-all" onClick={handlePopup}/>
                     </div>
                     :
-                    <div className="form-submit">
-                        <SubmitButton value="Kembali Ke Daftar" name="submit-all" onClick={ 
-                           props.invisible && props.invisible(props.fallbackTo, props.passedData)
-                        }/>
+                    <div className={`form-submit${canRepairPajak ? " form-submit-pajak" : ""}`}>
+                        <SubmitButton value="Kembali Ke Daftar" name="submit-all" disabled={savingPajakRepair}
+                            onClick={props.invisible?.(props.fallbackTo, props.passedData)}/>
+                        {canRepairPajak && <SubmitButton value={savingPajakRepair ? "Menyimpan…" : "Sudah Diperbaiki"}
+                            disabled={savingPajakRepair} onClick={handlePajakRepair} />}
                         <SubmitButton value="Simpan Perubahan" name="submit-all" onClick={handlePopup} hidden={componentType === "lihat"}/>
                     </div>    
                         }
+                    {pajakRepairError && <PopupAlert isAlert severity="error" message={pajakRepairError} />}
                 </form>
             </div>
             {isKetentuan && (<Popup whenClick={() => setIsKetentuan(false)} type="ketentuan-bendahara"/>)}

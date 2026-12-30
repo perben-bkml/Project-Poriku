@@ -1674,6 +1674,20 @@ th:not([aria-sort]) .dp-sort-header svg {
     transform: scale(1.1, 1.1);
 }
 
+.form-submit-pajak {
+    flex-wrap: wrap;
+    gap: 14px;
+}
+
+.form-submit-pajak input {
+    margin-right: 0;
+}
+
+.form-submit-pajak input:disabled {
+    opacity: 0.65;
+    transform: none;
+}
+
 /* .form-submit input pins a width, so the wide variant has to outrank it here */
 .form-submit input.btn-submit-wide {
     width: auto;

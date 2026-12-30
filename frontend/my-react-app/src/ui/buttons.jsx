@@ -3,9 +3,17 @@ import PropTypes from "prop-types";
 
 export function SubmitButton(props) {
     return (
-        <input type="button" value={props.value} name={props.name} onClick={props.onClick} hidden={props.hidden}/>
+        <input type="button" value={props.value} name={props.name} onClick={props.onClick} hidden={props.hidden} disabled={props.disabled}/>
     )
 }
+
+SubmitButton.propTypes = {
+    value: PropTypes.string,
+    name: PropTypes.string,
+    onClick: PropTypes.func,
+    hidden: PropTypes.bool,
+    disabled: PropTypes.bool,
+};
 
 export function VerifButton(props) {
     return (

@@ -170,7 +170,6 @@ const spmKey = (value) => String(value ?? "").replace(/\D/g, "").replace(/^0+/, 
 const buktiSetorLabel = (entry) =>
     entry?.ada ? "Sudah Diunggah" : entry?.tidakPerlu ? "Tidak Perlu" : "Belum Diunggah";
 const cardTitles = ["Belum Pungut", "Sudah Pungut", "Belum Setor", "Sudah Setor", "Total DRPP"]
-const pajakStatus = ["", "Belum", "Sudah", "Ada Masalah", "Tidak Ada Pajak", "Pajak Manual"]
 
 export const DRPP_ROW_MARKS = new Map([
     ["colored", {background: "var(--theme-fill-f3b5b5, #F3B5B5)", label: "ditandai merah oleh admin"}],
@@ -188,6 +187,8 @@ const OK_CATATAN = "OK Catatan";
 // Twin of STATUS_DIPERBAIKI in server.js. Must not contain the word "masalah": daftarStatusStyle
 // tests for that first and would paint a repaired row red.
 const STATUS_DIPERBAIKI = "Telah Diperbaiki";
+const pajakStatus = ["", "Belum", "Sudah", "Ada Masalah", STATUS_DIPERBAIKI, "Tidak Ada Pajak", "Pajak Manual"];
+export const DRPP_REPAIRED_STYLE = {color: "var(--theme-fill-fff6e2, #FFF6E2)", textcolor: "var(--theme-ink-8a6100, #8A6100)"};
 
 //Status pill colours, shared by the daftar table and the pengajuan detail view
 // Ordered as the row travels: neutral, blue, amber while in progress, then olive for

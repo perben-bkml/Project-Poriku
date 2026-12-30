@@ -4,7 +4,8 @@ import apiClient from "../../lib/apiClient";
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
 import Popup from "../../ui/Popup.jsx";
 import { TableInfoAntri, TableKelola } from "../../ui/tables.jsx";
-import {columns, drppHeadData, spmKey, buktiSetorLabel, cariSorotKolom, sorotPotongan} from "./head-data.js";
+import {columns, drppHeadData, spmKey, buktiSetorLabel, cariSorotKolom, sorotPotongan,
+    STATUS_DIPERBAIKI, DRPP_REPAIRED_STYLE} from "./head-data.js";
 import {SubmitButton} from "../../ui/buttons.jsx";
 import PropTypes from "prop-types";
 
@@ -50,6 +51,7 @@ export default function AksiDrpp(props) {
         { value: 'Belum', label: 'Belum', color: "var(--theme-fill-c7b6a7, #C7B6A7)", textcolor: "var(--theme-ink-5e4c3b, #5E4C3B)" },
         { value: 'Sudah', label: 'Sudah', color: "var(--theme-fill-9fffc3, #9FFFC3)", textcolor: "var(--theme-ink-0f9043, #0F9043)" },
         { value: 'Ada Masalah', label: 'Ada Masalah', color: "var(--theme-fill-eb2727, #EB2727)", textcolor: "var(--theme-ink-eec6c6, #EEC6C6)" },
+        { value: STATUS_DIPERBAIKI, label: STATUS_DIPERBAIKI, ...DRPP_REPAIRED_STYLE },
         { value: 'Tidak Ada Pajak', label: 'Tidak Ada Pajak', color: "var(--theme-surface, white)", textcolor: "var(--theme-text, black)" },
         { value: 'Pajak Manual', label: 'Pajak Manual', color: "var(--theme-surface-raised, #3D3630)", textcolor: "var(--theme-ink-c7b6a7, #C7B6A7)" },
     ]
@@ -151,6 +153,7 @@ export default function AksiDrpp(props) {
         const numbers = {
             data: props.fulldata[0],
             identity: JSON.stringify([1, 3, 4].map(index => String(props.fulldata[index] ?? "").trim())),
+            taxStatuses: props.fulldata.slice(7, 9),
         };
         const processedColoredRow = Array.from({ length: coloredRow.length }, (_, i) =>
             coloredRow[i] && coloredRow[i].length > 0 ? coloredRow[i] : [""]

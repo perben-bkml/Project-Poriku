@@ -170,6 +170,7 @@ const ROUTE_ROLES = {
     "GET /bendahara/filter-date": USER_ADMIN,
     "GET /bendahara/daftar-pengajuan/drpp-pdf": USER_ADMIN,
     "POST /bendahara/daftar-pengajuan/drpp-pdf/opened": USER,
+    "POST /bendahara/daftar-pengajuan/perbaikan-pajak": USER,
     "POST /bendahara/buat-ajuan": USER,
     "PATCH /bendahara/edit-table": USER,
     "DELETE /bendahara/delete-ajuan": USER,
@@ -3759,22 +3760,71 @@ const cocokCari = (field, term) => {
 };
 
 const drppPajakKey = (transId, satker) => JSON.stringify([trimmed(transId), normalizeSatker(satker)]);
-const statusPajakBermasalah = (pungutan, setoran) =>
-    [pungutan, setoran].some(status => trimmed(status).toLowerCase() === "ada masalah");
+const pajakAdaMasalah = status => trimmed(status).toLowerCase() === "ada masalah";
+const statusPajakBermasalah = (pungutan, setoran) => pajakAdaMasalah(pungutan) || pajakAdaMasalah(setoran);
 
 const drppRowIdentity = row => JSON.stringify([1, 3, 4].map(index => trimmed(row[index])));
+const drppPajakIssue = row => {
+    const [no, drpp, pungutan, setoran, catatan] = [0, 4, 7, 8, 10].map(index => trimmed(row[index]));
+    return {no, drpp, pungutan, setoran, catatan};
+};
+const drppPajakIssueKey = issue => JSON.stringify([issue.no, issue.drpp, issue.pungutan, issue.setoran, issue.catatan]);
 
 function indexDrppPajak(rows) {
     const issues = new Map();
     for (const row of rows) {
-        const [no, transId, , satker, drpp, , , pungutan, setoran, , catatan = ""] = row.map(trimmed);
-        if (!transId || !satker || !statusPajakBermasalah(pungutan, setoran)) continue;
-        const key = drppPajakKey(transId, satker);
+        if (!filled(row[1]) || !filled(row[3]) || !statusPajakBermasalah(row[7], row[8])) continue;
+        const key = drppPajakKey(row[1], row[3]);
         if (!issues.has(key)) issues.set(key, []);
-        issues.get(key).push({ no, drpp, pungutan, setoran, catatan });
+        issues.get(key).push(drppPajakIssue(row));
     }
     return issues;
 }
+
+app.post("/bendahara/daftar-pengajuan/perbaikan-pajak", async (req, res) => {
+    if (req.viewer.role !== "user" || !filled(req.viewer.name)) return res.status(403).json({message: "Akses ditolak."});
+    const {noAntri, issues} = req.body || {};
+    if (typeof noAntri !== "string" || !filled(noAntri) || !Array.isArray(issues) || !issues.length
+        || issues.some(issue => !issue || typeof issue !== "object")) {
+        return res.status(400).json({message: "Identitas pengajuan atau masalah pajak tidak valid."});
+    }
+    const spreadsheetId = requireSpreadsheetId(req, res, "AJUAN");
+    if (!spreadsheetId) return;
+    const transId = trimmed(noAntri);
+    const confirmed = new Set(issues.map(drppPajakIssueKey));
+    const key = drppPajakKey(transId, req.viewer.name);
+    try {
+        await queueDrppWrite(req, async () => {
+            const {data: {valueRanges}} = await readRanges(sheets, spreadsheetId, [
+                "'Write Antrian'!A3:L", "'Monitoring DRPP'!A3:K",
+            ]);
+            const [submissions, monitoring] = valueRanges;
+            const originals = (submissions.values || []).filter(row => trimmed(row[0]) === transId);
+            if (originals.length !== 1 || !isDrppSubmission(originals[0]) || originals[0][11] !== req.viewer.name) {
+                return res.status(404).json({message: "Pengajuan tidak ditemukan."});
+            }
+            const updates = [];
+            for (const [index, row] of (monitoring.values || []).entries()) {
+                const pungut = pajakAdaMasalah(row[7]);
+                const setor = pajakAdaMasalah(row[8]);
+                if ((!pungut && !setor) || drppPajakKey(row[1], row[3]) !== key) continue;
+                if (!confirmed.has(drppPajakIssueKey(drppPajakIssue(row)))) {
+                    return res.status(409).json({message: "Masalah pajak berubah. Buka ulang detail pengajuan."});
+                }
+                const rowNum = index + 3;
+                const start = pungut ? "H" : "I";
+                const end = setor ? "I" : "H";
+                updates.push({range: `'Monitoring DRPP'!${start}${rowNum}:${end}${rowNum}`,
+                    values: [Array(pungut && setor ? 2 : 1).fill(STATUS_DIPERBAIKI)]});
+            }
+            if (updates.length) await writeRanges(sheets, spreadsheetId, updates, "RAW");
+            res.sendStatus(204);
+        });
+    } catch (error) {
+        console.error("Gagal menandai perbaikan pajak:", error.code || error.name);
+        if (!res.headersSent) res.status(503).json({message: "Perbaikan pajak gagal disimpan. Silakan coba lagi."});
+    }
+});
 
 // Monitoring DRPP carries the transaction id in B. Rows 1 and 2 are headers.
 function drppRowsForTransIds(totalRows, transIds) {
@@ -3852,25 +3902,15 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
             allRows = allRows.filter(row => transIds.has(row.transId));
         }
 
-        //Get Total count of pajak status
-        // Get column H and I from row 3 downward
-        const response = await readRange(sheets, spreadsheetId, "'Monitoring DRPP'!H:I");
-
-        const rows = response.data.values || [];
-
         let hBelum = 0, hSudah = 0;
         let iBelum = 0, iSudah = 0;
-
-        rows.forEach(row => {
-            const colH = row[0]?.trim();
-            const colI = row[1]?.trim();
-
-            if (colH === "Belum") hBelum++;
+        const lastTaxRow = totalRows.findLastIndex(row => String(row[7] ?? "") || String(row[8] ?? ""));
+        for (const row of totalRows.slice(0, lastTaxRow + 1)) {
+            if (trimmed(row[7]) === "Belum") hBelum++;
             else hSudah++;
-
-            if (colI === "Belum") iBelum++;
+            if (trimmed(row[8]) === "Belum") iBelum++;
             else iSudah++;
-        });
+        }
 
         const countData = [hBelum, hSudah, iBelum, iSudah, totalRowCount]
 
@@ -4168,26 +4208,7 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
         const endIndex = startIndex + limit;
         const paginatedRows = sortedRows.slice(startIndex, endIndex)
 
-        // Check if paginatedRows is empty to avoid Infinity error
-        let paginatedDRPP = [];
-        if (paginatedRows.length === 0) {
-            // Return empty data if no rows to paginate
-            paginatedDRPP = [];
-        } else {
-            // Instead of fetching each row individually, fetch a continuous range
-            // Find min and max row indices
-            const rowIndices = paginatedRows.map(row => row.rowIndex);
-            const minRow = Math.min(...rowIndices);
-            const maxRow = Math.max(...rowIndices);
-
-            // Fetch continuous range with backoff
-            const getDRPPResponses = await readRange(sheets, spreadsheetId, `'Monitoring DRPP'!A${minRow}:${DRPP_ADMIN_COLUMN}${maxRow}`);
-
-            const allRowsData = getDRPPResponses.data.values || [];
-
-            // Extract only the rows we need based on rowIndex
-            paginatedDRPP = paginatedRows.map(row => allRowsData[row.rowIndex - minRow] || []);
-        }
+        const paginatedDRPP = paginatedRows.map(row => totalRows[row.rowIndex - 1]);
 
         res.json({ ...projectDrppRows(paginatedDRPP), realAllDRPPRows: paginatedDRPPLength, countData });
 
@@ -4266,6 +4287,10 @@ async function saveAksiDrpp(req, res) {
             return res.status(409).json({ message: "Data DRPP berubah. Buka kembali dari Monitoring DRPP." });
         }
         const drppRow = totalRows[trackedRowNum - 3];
+        if (Array.isArray(numbers.taxStatuses)
+            && [7, 8].some((column, index) => trimmed(drppRow[column]) !== trimmed(numbers.taxStatuses[index]))) {
+            return res.status(409).json({message: "Status pajak berubah. Buka kembali dari Monitoring DRPP."});
+        }
 
         const spmNumber = trimmed(drppRow[5]);
         const satker = normalizeSatker(drppRow[3]);

@@ -30,7 +30,7 @@ import TableZoomControls, { TablePageToolbar } from './TableZoomControls.jsx';
 import TablePager from './TablePager.jsx';
 import ZoomTableContainer from './ZoomTableContainer.jsx';
 import useTableZoom from '../lib/useTableZoom.js';
-import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal, DRPP_ROW_MARKS } from '../components/bendahara/head-data.js';
+import { sorotPotongan, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, rowsPerPageOptions, formatNomorSpp, sbmTiketHeadData, sbmHotelHeadData, sbmGolonganHotel, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmJenisUangHarian, kkpTransaksiHeadData, layananGajiDetailFields, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal, DRPP_ROW_MARKS, DRPP_REPAIRED_STYLE, STATUS_DIPERBAIKI } from '../components/bendahara/head-data.js';
 import { anggaranSebabLabel, anggaranTandaMak, tandaMakPesan } from '../components/verifikasi/head-data.js';
 import { sortTableRows } from '../lib/tableSort.js';
 
@@ -83,6 +83,15 @@ const BUKTI_SETOR_STYLE = {
     "Belum Diunggah": { color: "var(--theme-fill-c7b6a7, #C7B6A7)", textcolor: "var(--theme-ink-5e4c3b, #5E4C3B)" },
     "Tidak Perlu": { color: "var(--theme-fill-e4e9f0, #E4E9F0)", textcolor: "var(--theme-text, #5A6472)" },
 };
+
+const DRPP_TAX_CELL_STYLES = new Map([
+    ["Sudah", {color: "var(--theme-fill-92eb7f, #92EB7F)"}],
+    ["Belum", {color: "var(--theme-fill-f27272, #F27272)"}],
+    ["Ada Masalah", {color: "var(--theme-fill-eb3d3d, #EB3D3D)"}],
+    [STATUS_DIPERBAIKI, DRPP_REPAIRED_STYLE],
+    ["Tidak Ada Pajak", {color: "var(--theme-surface, white)"}],
+    ["Pajak Manual", {color: "var(--theme-fill-b39979, #B39979)"}],
+]);
 
 // SPM-Bend.jsx
 // Cells are plain strings except Bukti Bayar, which arrives as {nama, url}
@@ -574,6 +583,8 @@ export function TableKelola(props) {
                         const potongan = potongCell(data, index);
                         const tanda = index === kolomMak ? tandaMak[String(data ?? "").trim()] : null;
                         const gayaTanda = tanda && anggaranTandaMak[tanda.sebab];
+                        const gayaStatusPajak = tableType === "monitor" && (index === 8 || index === 9)
+                            ? DRPP_TAX_CELL_STYLES.get(data) : undefined;
                         // Only the first marked cell of the first matching row is scrolled to
                         const isSorotPertama = potongan && props.rowIndex === indexSorotPertama
                             && index === sorot.columns.find(column => potongCell(props.rowData[column], column) !== null);
@@ -599,13 +610,9 @@ export function TableKelola(props) {
                                 </span> :
                             tableType === 'monitor' && BUKTI_SETOR_STYLE[data] ?
                                 <CustomColoredCell {...BUKTI_SETOR_STYLE[data]} data={data} /> :
+                            gayaStatusPajak ? <CustomColoredCell {...gayaStatusPajak} data={data} /> :
                             tableType === 'monitor' && (index === 4 || index === 5 || index === 8 || index === 9) ?
-                                (data === "Sudah" && index === 8 || data === "Sudah" && index === 9 ? <CustomColoredCell color={"var(--theme-fill-92eb7f, #92eb7f)"} data={data} /> :
-                                    (data === "Belum" && index === 8 || data === "Belum" && index === 9 ? <CustomColoredCell color={"var(--theme-fill-f27272, #f27272)"} data={data} /> :
-                                        (data === "Ada Masalah" && index === 8 || data === "Ada Masalah" && index === 9 ? <CustomColoredCell color={"var(--theme-fill-eb3d3d, #eb3d3d)"} data={data} /> :
-                                            (data === "Tidak Ada Pajak" && index === 8 || data === "Tidak Ada Pajak" && index === 9 ? <CustomColoredCell color={"var(--theme-surface, white)"} data={data} /> :
-                                                (data === "Pajak Manual" && index === 8 || data === "Pajak Manual" && index === 9 ? <CustomColoredCell color={"var(--theme-fill-b39979, #b39979)"} data={data} /> :
-                                         <p style={{margin: '0px', fontWeight: '700'}}>{data}</p>)))))
+                                <p style={{margin: '0px', fontWeight: '700'}}>{data}</p>
                                 : potongan
                                 ? <>{potongan[0]}<mark className="sorot" ref={isSorotPertama ? sorotRef : null}>{potongan[1]}</mark>{potongan[2]}</>
                                 : !gayaDaftar

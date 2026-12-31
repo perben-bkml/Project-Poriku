@@ -1,11 +1,12 @@
-import {useEffect, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from "../../lib/apiClient";
+import {getSelectedYear} from "../../lib/selectedYear.js";
 //Import Components
 import LoadingAnimate from "../../ui/loading.jsx";
 import {Card} from "../../ui/cards.jsx";
 import { userSatkerNames } from "../verifikasi/head-data.js";
-import { placeholderTable, spmKey, buktiSetorLabel, cardTitles, pajakStatus, monthNames, formatRibuan, jenisPajakOptions, rowsPerPageOptions } from "./head-data.js";
+import { placeholderTable, spmKey, buktiSetorLabel, drppCards, pajakStatus, monthNames, formatRibuan, jenisPajakOptions, rowsPerPageOptions } from "./head-data.js";
 //Import Table
 import {TableKelola} from "../../ui/tables.jsx";
 import PropTypes from 'prop-types';
@@ -24,10 +25,8 @@ const CARI_INPUTS = [
 ];
 const CARI_KOSONG = Object.fromEntries(CARI_INPUTS.map(input => [input.name, ""]));
 
-// Pages fetched per request. Moving between pages inside one block never hits the network.
-const HALAMAN_PER_AMBIL = 3;
-
-const FILTER_KOSONG = { satker: "", pungutan: "", setoran: "", month: "", jenisPajak: "" };
+const JAKARTA_MONTH = new Intl.DateTimeFormat("en", {timeZone: "Asia/Jakarta", month: "2-digit"});
+const FILTER_KOSONG = { satker: "", pungutan: "", setoran: "", jenisPajak: "" };
 
 const asOptions = (list, value, label) => list.map(item => ({ value: item[value], label: item[label] }));
 const FILTER_SELECTS = [
@@ -40,59 +39,59 @@ const FILTER_SELECTS = [
 
 export default function MonitoringDrpp(props) {
 
-    //State
-    // One fetch covers HALAMAN_PER_AMBIL pages, so moving inside a block is a local slice
-    // rather than a round trip. Both arrays are index aligned and sliced together.
-    const [fullDRPPData, setFullDRPPData] = useState([])
-    const [monitoringData, setMonitoringData] = useState([]);
+    const year = getSelectedYear();
+    const [monthResult, setMonthResult] = useState(null);
+    const [searchResult, setSearchResult] = useState(null);
     const [buktiSetor, setBuktiSetor] = useState({});
-    const [isLoading, setIsLoading] = useState(false);
     const [currentPage, setCurrentPage] = useState(() => {
         const savedPage = localStorage.getItem('monitoring-drpp-pagination');
         const pageNumber = savedPage ? parseInt(savedPage, 10) : 1;
-        // Ensure page number is valid (will be validated against totalPages in useEffect)
         return pageNumber > 0 ? pageNumber : 1;
     });
-    const [totalPages, setTotalPages] = useState(0);
-    // Server side paging, so a change here refetches rather than re-slicing
     const [rowsPerPage, setRowsPerPage] = useMenuFilter("monitoring-drpp:rowsPerPage", rowsPerPageOptions[0]);
-    const blok = Math.floor((currentPage - 1) / HALAMAN_PER_AMBIL);
-    const [cardContent, setCardContent] = useState([0, 0, 0, 0, 0]);
+    const [month, setMonth] = useMenuFilter("monitoring-drpp:month", () => JAKARTA_MONTH.format(new Date()));
     const [filterSelect, setFilterSelect] = useState(() => {
         const savedFilter = localStorage.getItem('monitoring-drpp-filter');
-        return {...FILTER_KOSONG, ...(savedFilter ? JSON.parse(savedFilter) : {})};
+        const {satker = "", pungutan = "", setoran = "", jenisPajak = ""} = savedFilter ? JSON.parse(savedFilter) : {};
+        return {satker, pungutan, setoran, jenisPajak};
     });
     const [cariInput, setCariInput] = useMenuFilter("monitoring-drpp:cariInput", CARI_KOSONG)
     const [cariSelect, setCariSelect] = useMenuFilter("monitoring-drpp:cariSelect", {});
-
-    //Fetch Data
-    // The block is one oversized backend page: asking for page blok+1 at three times the
-    // limit lands on exactly the rows pages 3n+1..3n+3 need, so no new server logic.
-    async function fetchMonitoringData (blokKe, limit, status, search) {
-        try {
-            setIsLoading(true);
-            const response = await apiClient.get('/bendahara/monitoring-drpp', { params:{
-                page: blokKe + 1, limit: limit * HALAMAN_PER_AMBIL, filterKeyword: status, cariNomor: search,
-            }});
-            if (response.status === 200){
-                const { data: responseResult, realAllDRPPRows, countData, fullData } = response.data;
-                setMonitoringData(responseResult);
-                setFullDRPPData(fullData);
-                // Against rowsPerPage, not the block size, or the pager would show a third
-                // of the pages it should
-                setTotalPages(Math.ceil(realAllDRPPRows / limit));
-                setCardContent(countData);
-            }
-            setIsLoading(false);
-        } catch (error) {
-            setIsLoading(false);
-            console.error("Error fetching data.", error);
-        }
-    }
+    const isSearching = Object.values(cariSelect).some(Boolean);
 
     useEffect(() => {
-        fetchMonitoringData(blok, rowsPerPage, filterSelect, cariSelect);
-    }, [blok, rowsPerPage, filterSelect, cariSelect]);
+        const controller = new AbortController();
+        setMonthResult(null);
+        apiClient.get('/bendahara/monitoring-drpp', {
+            params: {limit: 'all', filterKeyword: {month}}, signal: controller.signal,
+        }).then(({data}) => {
+            if (!controller.signal.aborted) setMonthResult({year, month, data});
+        }).catch(error => {
+            if (!controller.signal.aborted) {
+                console.error("Error fetching Monitoring DRPP.", error);
+                setMonthResult({year, month, error: "Gagal memuat data Monitoring DRPP."});
+            }
+        });
+        return () => controller.abort();
+    }, [month, year]);
+
+    // Cari still spans the selected year. Its hits are loaded once and paged in the browser.
+    useEffect(() => {
+        if (!isSearching) return;
+        const controller = new AbortController();
+        setSearchResult(null);
+        apiClient.get('/bendahara/monitoring-drpp', {
+            params: {limit: 'all', cariNomor: cariSelect}, signal: controller.signal,
+        }).then(({data}) => {
+            if (!controller.signal.aborted) setSearchResult({year, query: cariSelect, data});
+        }).catch(error => {
+            if (!controller.signal.aborted) {
+                console.error("Error searching Monitoring DRPP.", error);
+                setSearchResult({year, query: cariSelect, error: "Gagal mencari data Monitoring DRPP."});
+            }
+        });
+        return () => controller.abort();
+    }, [cariSelect, isSearching, year]);
 
     // Publish the active search so Aksi-Drpp can mark the cell that matched. The value
     // lives in 'Write Table', not in the DRPP row, so it cannot be shown on this screen.
@@ -102,29 +101,51 @@ export default function MonitoringDrpp(props) {
     }
 
     useEffect(() => {
-        apiClient.get('/bendahara/pembayaran-bp/bukti-setor')
-            .then(response => setBuktiSetor(response.data.data || {}))
-            .catch(error => console.log("Failed fetching Bukti Setor.", error));
-    }, []);
+        const controller = new AbortController();
+        setBuktiSetor({});
+        apiClient.get('/bendahara/pembayaran-bp/bukti-setor', {signal: controller.signal})
+            .then(response => {
+                if (!controller.signal.aborted) setBuktiSetor(response.data.data || {});
+            })
+            .catch(error => {
+                if (!controller.signal.aborted) console.log("Failed fetching Bukti Setor.", error);
+            });
+        return () => controller.abort();
+    }, [year]);
 
-    // Validate currentPage against totalPages
+    const monthly = monthResult?.year === year && monthResult.month === month ? monthResult : null;
+    const search = searchResult?.year === year && searchResult.query === cariSelect ? searchResult : null;
+    const result = isSearching ? search : monthly;
+    const rows = useMemo(() => {
+        const fullData = result?.data?.fullData ?? [];
+        if (isSearching) return fullData;
+        const {satker, pungutan, setoran, jenisPajak} = filterSelect;
+        const taxTypes = result?.data?.taxTypesByTransId;
+        return fullData.filter(row =>
+            (!satker || satker === "Master" || String(row[3]).startsWith(satker))
+            && (!pungutan || String(row[7]).trim() === pungutan)
+            && (!setoran || String(row[8]).trim() === setoran)
+            && (!jenisPajak || taxTypes?.[String(row[1]).trim()]?.includes(jenisPajak)));
+    }, [result, isSearching, filterSelect]);
+
+    const totalPages = Math.ceil(rows.length / rowsPerPage);
+    const page = currentPage <= totalPages ? currentPage : 1;
     useEffect(() => {
-        if (totalPages > 0 && currentPage > totalPages) {
-            setCurrentPage(1);
-            localStorage.setItem('monitoring-drpp-pagination', '1');
+        if (result?.data && page !== currentPage) {
+            setCurrentPage(page);
+            localStorage.setItem('monitoring-drpp-pagination', String(page));
         }
-    }, [totalPages, currentPage]);
+    }, [result, page, currentPage]);
 
-    // Where this page starts inside the block that was fetched
-    const awalHalaman = ((currentPage - 1) % HALAMAN_PER_AMBIL) * rowsPerPage;
-    const halamanIni = monitoringData.slice(awalHalaman, awalHalaman + rowsPerPage);
-    const halamanPenuh = fullDRPPData.slice(awalHalaman, awalHalaman + rowsPerPage);
-
-    const tableContent = halamanIni.map(row => [...row.slice(0, 7),
-        spmKey(row[5]) ? buktiSetorLabel(buktiSetor[spmKey(row[5])]) : "-", ...row.slice(7)]);
+    const awalHalaman = (page - 1) * rowsPerPage;
+    const halamanPenuh = rows.slice(awalHalaman, awalHalaman + rowsPerPage);
+    const tableContent = halamanPenuh.map(row => {
+        const spm = spmKey(row[5]);
+        return [...row.slice(0, 7), spm ? buktiSetorLabel(buktiSetor[spm]) : "-", ...row.slice(7, 10), row[11]];
+    });
 
     // Handle Pagination
-    function handlePaginationChange (event, value) {
+    function handlePaginationChange (value) {
         // Validate page number is within bounds
         if (value >= 1 && value <= totalPages) {
             setCurrentPage(value);
@@ -138,18 +159,27 @@ export default function MonitoringDrpp(props) {
         localStorage.removeItem('monitoring-drpp-pagination');
     }
 
-    // Handle Filter Changes
-    function handleFilterChange (event) {
-        if (Object.values(cariInput).some(Boolean)) {
-            setCariInput(CARI_KOSONG);
-            setCariSelect({});
-        }
-        // Reset pagination when filter changes
+    function resetTableForFilter() {
+        setCariInput(CARI_KOSONG);
+        setCariSelect({});
         setCurrentPage(1);
         localStorage.removeItem('monitoring-drpp-pagination');
-        const newFilter = {...filterSelect, [event.target.name]: event.target.value};
+    }
+
+    function applyFilters(newFilter) {
+        resetTableForFilter();
         setFilterSelect(newFilter);
         localStorage.setItem('monitoring-drpp-filter', JSON.stringify(newFilter));
+    }
+
+    function handleFilterChange(event) {
+        const {name, value} = event.target;
+        if (name === "month") {
+            resetTableForFilter();
+            setMonth(value);
+            return;
+        }
+        applyFilters({...filterSelect, [name]: value});
     }
 
     // Handle Cari Input Changes
@@ -180,16 +210,22 @@ export default function MonitoringDrpp(props) {
         event.preventDefault();
         setCurrentPage(1);
         localStorage.removeItem('monitoring-drpp-pagination');
-        setCariSelect(cariInput)
+        setCariSelect(Object.fromEntries(Object.entries(cariInput).filter(([, value]) => value.trim())));
     }
 
+    const cardContent = monthly?.data?.countData ?? [];
 
     return (
         <div>
             <div className="card-wrap" >
-                {cardTitles.map((card, index) => (
-                    <Card key={index} title={card} content={cardContent[index]} />
-                ))}
+                {drppCards.map(({title, filter}, index) => {
+                    const cardFilter = {...FILTER_KOSONG, ...filter};
+                    const selected = !isSearching && Object.entries(cardFilter)
+                        .every(([name, value]) => filterSelect[name] === value);
+                    return <Card key={title} title={title} content={cardContent[index] ?? "–"}
+                        onClick={() => applyFilters(selected ? FILTER_KOSONG : cardFilter)}
+                        pressed={selected} highlighted={selected && Object.keys(filter).length > 0} />;
+                })}
             </div>
             <div className="bg-card">
                 <div className="pengajuan-filter drpp-filter-panel">
@@ -198,7 +234,7 @@ export default function MonitoringDrpp(props) {
                             <div className="filter-bar-field" key={name}>
                                 <label htmlFor={`drpp-filter-${name}`}>{label}</label>
                                 <select className="type-btn" id={`drpp-filter-${name}`} name={name}
-                                        value={filterSelect[name]} onChange={handleFilterChange}>
+                                        value={name === "month" ? month : filterSelect[name]} onChange={handleFilterChange}>
                                     {options.map(option => (
                                         <option key={option.value} value={option.value}>
                                             {option.value ? option.label : `Semua ${label}`}
@@ -219,12 +255,12 @@ export default function MonitoringDrpp(props) {
                         <button className="spm-button" type="submit">Cari</button>
                     </form>
                 </div>
-                {isLoading ? <LoadingAnimate /> :
+                {!result ? <LoadingAnimate /> : result.error ? <p role="alert">{result.error}</p> :
                 <div className="lihat-antri-table" >
                     <TableKelola type="monitor" zoomId="monitoring-drpp:daftar" header={placeholderTable} content={tableContent}
                         fullContent={halamanPenuh} changeComponent={openAksiDrpp}
-                        page={currentPage} totalPages={totalPages} rowsPerPage={rowsPerPage}
-                        onPageChange={value => handlePaginationChange(null, value)}
+                        page={page} totalPages={totalPages} rowsPerPage={rowsPerPage}
+                        onPageChange={handlePaginationChange}
                         onRowsPerPageChange={handleRowsPerPageChange} />
                 </div>
                 }

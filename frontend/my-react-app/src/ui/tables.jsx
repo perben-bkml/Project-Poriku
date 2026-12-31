@@ -646,8 +646,8 @@ export function TableKelola(props) {
 
     // The daftar puts rows-per-halaman in a toolbar above the table and the pager below it,
     // so the two tables read the same way. The aksi tables keep the MUI pagination bar they
-    // always had. Monitoring DRPP paginates on the server, so it drives the same controls
-    // through props instead: pass totalPages and the table stops slicing and asks the screen.
+    // always had. Monitoring DRPP supplies its own page through props, so the table
+    // hands paging back to the screen when totalPages is provided.
     const terkontrol = typeof props.totalPages === "number";
     const berhalaman = gayaDaftar && (terkontrol || props.type !== "monitor");
     const jumlahHalaman = terkontrol
@@ -822,7 +822,7 @@ TableKelola.propTypes = {
     addColorData: PropTypes.func,
     filterActive: PropTypes.bool,
     filterColumns: PropTypes.arrayOf(PropTypes.number),
-    // Server side pagination, used by Monitoring DRPP. Passing totalPages switches the
+    // Controlled pagination, used by Monitoring DRPP. Passing totalPages switches the
     // table from slicing its own rows to rendering the page the screen handed it.
     page: PropTypes.number,
     totalPages: PropTypes.number,

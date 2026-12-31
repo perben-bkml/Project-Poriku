@@ -3702,9 +3702,7 @@ const includesTerm = (term) => {
     return (cell) => cell.toLowerCase().includes(wanted);
 };
 
-// Batched rather than dragging the sheet's full A:X width across: one batchGet is one
-// quota unit either way, and this is a third of the payload. Cached because Cari and the
-// Jenis Pajak filter both scan it, and the filter re-runs on every page change.
+// Read only the columns used for Cari and Jenis Pajak, in one batch.
 const WRITE_TABLE_RANGES = [
     "'Write Table'!B:E",   // 0: B Nama Kegiatan, D Nomor SPBY, E Nilai Tagihan
     "'Write Table'!H:Q",   // 1: the tax amounts and their bupot numbers
@@ -3735,14 +3733,12 @@ const WRITE_TABLE_CARI = {
 const JENIS_PAJAK_KOLOM = { ppn: 0, "pph-21": 2, "pph-22": 4, "pph-23": 6, "pph-final": 8 };
 const adaNilai = (cell) => {
     const teks = trimmed(cell);
-    return teks !== "" && teks.replace(/[.,\s]/g, "") !== "0";
+    return teks !== "" && !/^0+$/.test(teks.replace(/[.,\s]/g, ""));
 };
 
-// Walks the blocks once, carrying the id of the block each data row belongs to
-async function transIdsFromWriteTable(spreadsheetId, cocok) {
-    const kolom = await readWriteTable(spreadsheetId);
+// Walks the blocks once, carrying the id of the block each data row belongs to.
+function forEachWriteTableRow(kolom, visit) {
     const jumlahBaris = Math.max(...kolom.map(range => range.length));
-    const found = new Set();
     let transId = null;
     for (let i = 0; i < jumlahBaris; i++) {
         if (trimmed(kolom[0][i]?.[2]) === "Nomor SPBY") {
@@ -3751,9 +3747,30 @@ async function transIdsFromWriteTable(spreadsheetId, cocok) {
             transId = (trimmed(kolom[3][i]?.[0]).match(/TRANS_ID:(\d+)/) || [])[1] || null;
             continue;
         }
-        if (transId && cocok(kolom, i)) found.add(transId);
+        if (transId) visit(transId, i);
     }
+}
+
+async function transIdsFromWriteTable(spreadsheetId, cocok) {
+    const kolom = await readWriteTable(spreadsheetId);
+    const found = new Set();
+    forEachWriteTableRow(kolom, (transId, index) => {
+        if (cocok(kolom, index)) found.add(transId);
+    });
     return found;
+}
+
+function drppTaxTypesByTransId(kolom, rows) {
+    const taxTypes = new Map(rows.map(row => [row.transId, []]));
+    const fields = Object.entries(JENIS_PAJAK_KOLOM);
+    forEachWriteTableRow(kolom, (transId, index) => {
+        const types = taxTypes.get(transId);
+        if (!types) return;
+        for (const [jenis, offset] of fields) {
+            if (adaNilai(kolom[1][index]?.[offset]) && !types.includes(jenis)) types.push(jenis);
+        }
+    });
+    return Object.fromEntries(taxTypes);
 }
 
 const cocokCari = (field, term) => {
@@ -3842,11 +3859,12 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
     try {
         const spreadsheetId = requireSpreadsheetId(req, res, 'AJUAN');
         if (!spreadsheetId) return;
-        const { filterKeyword, cariNomor } = req.query;
+        const { filterKeyword = {}, cariNomor } = req.query;
         // Coerced once, here: query values arrive as strings, and `startIndex + limit` is a
         // string concatenation that silently returns every remaining row instead of one page
         const page = Math.max(1, parseInt(req.query.page, 10) || 1);
         const limit = Math.max(1, parseInt(req.query.limit, 10) || 10);
+        const fetchAll = req.query.limit === "all";
         
         // Parse cariNomor if it exists
         let parsedCariNomor = null;
@@ -3858,67 +3876,68 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
             }
         }
 
-        // Fetch total rows based on A column with backoff
-        const getAllRowsResponse = await readRange(sheets, spreadsheetId, `'Monitoring DRPP'!A:${DRPP_ADMIN_COLUMN}`);
+        const cariWriteTable = Object.keys(WRITE_TABLE_CARI).find(key => trimmed(parsedCariNomor?.[key]) !== "");
+        const hasSearch = parsedCariNomor && (parsedCariNomor.spm || parsedCariNomor.spby
+            || parsedCariNomor.drpp || parsedCariNomor.bupot || cariWriteTable);
+        const includeTaxTypes = fetchAll && !hasSearch;
+        const monitoringRange = `'Monitoring DRPP'!A:${DRPP_ADMIN_COLUMN}`;
+        // Include just the tax types in the response so the browser can filter without re-reading Sheets.
+        const [monitoring, ...writeTableRanges] = includeTaxTypes
+            ? (await readRanges(sheets, spreadsheetId, [monitoringRange, ...WRITE_TABLE_RANGES])).data.valueRanges
+            : [(await readRange(sheets, spreadsheetId, monitoringRange)).data];
 
-        const totalRows = getAllRowsResponse.data.values || [];
-        const totalRowCount = totalRows.length;
-
-        let allRows = totalRows.map((row, index) => ({
+        const totalRows = monitoring.values || [];
+        let allRows = totalRows.slice(2).map((row, index) => ({
             satker: row[3] || "",
-            pungut: row[7] || "",
-            setor: row[8] || "",
-            date: row[2] || "",
+            pungut: trimmed(row[7]),
+            setor: trimmed(row[8]),
+            month: trimmed(row[2]).split("-")[1],
+            drpp: trimmed(row[4]),
             transId: trimmed(row[1]),
-            rowIndex: index + 1,
-        }));
+            rowIndex: index + 3,
+        })).filter(row => row.drpp);
 
-        //Filter rows based on keyword
-        if (filterKeyword.satker !== "Master") {
-            allRows = allRows.filter(row => row.satker.startsWith(filterKeyword.satker));
+        if (filterKeyword.month) {
+            allRows = allRows.filter(row => row.month === filterKeyword.month);
         }
-        if (filterKeyword.pungutan !== "") {
-            allRows = allRows.filter(row => row.pungut.startsWith(filterKeyword.pungutan));
-        }
-        if (filterKeyword.setoran !== "") {
-            allRows = allRows.filter(row => row.setor.startsWith(filterKeyword.setoran));
-        }
-        if (filterKeyword.month !== "") {
-            allRows = allRows.filter(row => {
-                // Extract month from date string (format: yyyy-mm-dd)
-                const dateParts = row.date.split('-');
-                if (dateParts.length >= 2) {
-                    const month = dateParts[1];
-                    return month === filterKeyword.month;
-                }
-                return false;
-            });
-        }
-        // Lives on 'Write Table', not on this sheet, so it resolves through the block ids.
-        // Truthy rather than !== "": a filter saved before this existed has no such key.
-        if (filterKeyword.jenisPajak) {
-            const kolomPajak = JENIS_PAJAK_KOLOM[filterKeyword.jenisPajak];
-            if (kolomPajak === undefined) return res.status(400).json({ error: "Jenis pajak tidak dikenal." });
-            const transIds = await transIdsFromWriteTable(spreadsheetId,
-                (kolom, i) => adaNilai(kolom[1][i]?.[kolomPajak]));
-            allRows = allRows.filter(row => transIds.has(row.transId));
-        }
-
+        // Cards summarize the selected month across all pages, independently of Cari and other filters.
         let hBelum = 0, hSudah = 0;
         let iBelum = 0, iSudah = 0;
-        const lastTaxRow = totalRows.findLastIndex(row => String(row[7] ?? "") || String(row[8] ?? ""));
-        for (const row of totalRows.slice(0, lastTaxRow + 1)) {
-            if (trimmed(row[7]) === "Belum") hBelum++;
-            else hSudah++;
-            if (trimmed(row[8]) === "Belum") iBelum++;
-            else iSudah++;
+        for (const row of allRows) {
+            if (row.pungut === "Belum") hBelum++;
+            if (row.pungut === "Sudah") hSudah++;
+            if (row.setor === "Belum") iBelum++;
+            if (row.setor === "Sudah") iSudah++;
+        }
+        const countData = [hBelum, hSudah, iBelum, iSudah, allRows.length];
+
+        //Filter rows based on keyword
+        if (filterKeyword.satker && filterKeyword.satker !== "Master") {
+            allRows = allRows.filter(row => row.satker.startsWith(filterKeyword.satker));
+        }
+        if (filterKeyword.pungutan) {
+            allRows = allRows.filter(row => row.pungut === filterKeyword.pungutan);
+        }
+        if (filterKeyword.setoran) {
+            allRows = allRows.filter(row => row.setor === filterKeyword.setoran);
+        }
+        const taxTypesByTransId = includeTaxTypes
+            ? drppTaxTypesByTransId(writeTableRanges.map(range => range.values || []), allRows)
+            : undefined;
+        const jenis = filterKeyword.jenisPajak;
+        if (jenis) {
+            if (!Object.hasOwn(JENIS_PAJAK_KOLOM, jenis)) return res.status(400).json({ error: "Jenis pajak tidak dikenal." });
+            if (taxTypesByTransId) {
+                allRows = allRows.filter(row => taxTypesByTransId[row.transId]?.includes(jenis));
+            } else {
+                const transIds = await transIdsFromWriteTable(spreadsheetId,
+                    (kolom, i) => adaNilai(kolom[1][i]?.[JENIS_PAJAK_KOLOM[jenis]]));
+                allRows = allRows.filter(row => transIds.has(row.transId));
+            }
         }
 
-        const countData = [hBelum, hSudah, iBelum, iSudah, totalRowCount]
-
         // Handle cariNomor search logic
-        const cariWriteTable = Object.keys(WRITE_TABLE_CARI).find(key => trimmed(parsedCariNomor?.[key]) !== "");
-        if (parsedCariNomor && (parsedCariNomor.spm || parsedCariNomor.spby || parsedCariNomor.drpp || parsedCariNomor.bupot || cariWriteTable)) {
+        if (hasSearch) {
 
             if (parsedCariNomor.spm && parsedCariNomor.spm !== "") {
                 // Search for SPM in column index 5 (column F)
@@ -3951,7 +3970,7 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                     return res.json({ 
                         data: [], 
                         realAllDRPPRows: 0, 
-                        countData: {}, 
+                        countData,
                         fullData: []
                     });
                 }
@@ -4078,7 +4097,7 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                     return res.json({
                         data: [],
                         realAllDRPPRows: 0,
-                        countData: {},
+                        countData,
                         fullData: []
                     });
                 }
@@ -4188,10 +4207,8 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
                 const transIds = await transIdsFromWriteTable(spreadsheetId,
                     cocokCari(WRITE_TABLE_CARI[cariWriteTable], trimmed(parsedCariNomor[cariWriteTable])));
                 const matched = drppRowsForTransIds(totalRows, transIds);
-                // Free text can match far more blocks than the unique SPM/DRPP numbers, so
-                // this branch pages its hits instead of shipping all of them at once
                 const start = (page - 1) * limit;
-                const pageRows = matched.slice(start, start + limit);
+                const pageRows = fetchAll ? matched : matched.slice(start, start + limit);
                 return res.json({
                     ...projectDrppRows(pageRows),
                     realAllDRPPRows: matched.length,
@@ -4200,19 +4217,11 @@ app.get("/bendahara/monitoring-drpp", async (req, res) => {
             }
         }
 
-        const visibleRows = allRows.filter(row => row.rowIndex >= 3);
-        const paginatedDRPPLength = visibleRows.length;
-        
-        // Sort by rowIndex in descending order to get latest rows first
-        const sortedRows = visibleRows.sort((a, b) => b.rowIndex - a.rowIndex);
-        
+        const sortedRows = allRows.reverse();
         const startIndex = (page - 1) * limit;
-        const endIndex = startIndex + limit;
-        const paginatedRows = sortedRows.slice(startIndex, endIndex)
-
-        const paginatedDRPP = paginatedRows.map(row => totalRows[row.rowIndex - 1]);
-
-        res.json({ ...projectDrppRows(paginatedDRPP), realAllDRPPRows: paginatedDRPPLength, countData });
+        const visibleRows = fetchAll ? sortedRows : sortedRows.slice(startIndex, startIndex + limit);
+        res.json({ ...projectDrppRows(visibleRows.map(row => totalRows[row.rowIndex - 1])),
+            realAllDRPPRows: sortedRows.length, countData, taxTypesByTransId });
 
     } catch (error) {
         console.error("Error in /bendahara/monitoring-drpp:", error);

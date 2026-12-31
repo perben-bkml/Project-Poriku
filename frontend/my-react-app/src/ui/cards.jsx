@@ -33,16 +33,33 @@ RealisasiCircle.propTypes = {
 };
 
 
-export function Card(props) {
+export function Card({title, content, onClick, pressed, highlighted = pressed}) {
+    if (onClick) {
+        return (
+            <button type="button" className={`bg-card card card-button${highlighted ? " card-button-selected" : ""}`}
+                onClick={onClick} aria-pressed={pressed}>
+                <span className="card-title">{title}</span>
+                <span className="card-content">{content}</span>
+            </button>
+        );
+    }
     return (
         <div className="bg-card card">
-            <h2 className="card-title">{props.title}</h2>
+            <h2 className="card-title">{title}</h2>
             <div className="card-content">
-                <h2>{props.content}</h2>
+                <h2>{content}</h2>
             </div>
         </div>
     )
 }
+
+Card.propTypes = {
+    title: PropTypes.string,
+    content: PropTypes.node,
+    onClick: PropTypes.func,
+    pressed: PropTypes.bool,
+    highlighted: PropTypes.bool,
+};
 
 export function WideTableCard(props) {
     const title = props.title;

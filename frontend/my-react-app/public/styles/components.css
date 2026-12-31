@@ -2108,6 +2108,29 @@ input[type="number"]::-webkit-inner-spin-button {
     justify-content: center;
     font-size: 1rem;
 }
+.card-button {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+.card-button .card-content {
+    font-size: 1.5rem;
+}
+.card-button:hover {
+    border-color: var(--theme-accent, #00449c);
+}
+.card-button.card-button-selected {
+    background-color: var(--theme-accent-fill, #e7f0fc);
+    border-color: var(--theme-accent, #00449c);
+}
+.card-button:focus-visible {
+    outline: 2px solid var(--theme-accent, #00449c);
+    outline-offset: 2px;
+}
 /* Kelola-Pengajuan tab strip. Width and side margins mirror .bg-card so the strip
    lines up with the table card it switches. */
 .kelola-tabs {

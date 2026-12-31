@@ -74,6 +74,7 @@ export function WideTableCard(props) {
             {props.emptyContent ?? (
                 <div className="wide-card-content">
                     <TableKelola key={props.tableKey} type="kelola" zoomId={props.zoomId}
+                        pageResetKey={props.pageResetKey}
                         feature={props.feature !== undefined ? props.feature : (title === "Sudah Verifikasi" ? "SudahVerif" : undefined)}
                         aksiLabel={props.aksiLabel} aksiTarget={props.aksiTarget} loading={props.loading}
                         header={props.tableHead} content={props.tableContent} fullContent={props.fullContent}
@@ -91,6 +92,7 @@ WideTableCard.propTypes = {
     actions: PropTypes.node,
     toolbar: PropTypes.node,
     tableKey: PropTypes.string,
+    pageResetKey: PropTypes.string,
     emptyContent: PropTypes.node,
     feature: PropTypes.string,
     aksiLabel: PropTypes.string,

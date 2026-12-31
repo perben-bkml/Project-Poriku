@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useDeferredValue } from 'react';
 import useMenuFilter from "../../lib/useMenuFilter.js";
 import apiClient from '../../lib/apiClient';
 import { unduhExcel } from '../../lib/excel.js';
@@ -21,7 +21,11 @@ const bermasalah = row => [row[12], row[13]]
 // rather than on the satker.
 const PERBAIKAN = 20;
 const ADMIN_PENGUBAH = 23;
+const DRPP_COLUMN = 8;
+const SPM_COLUMN = 10;
+const UNIT_KERJA_COLUMN = 11;
 const diperbaiki = row => bermasalah(row) && String(row[PERBAIKAN] ?? "").trim() !== "";
+const unitKerjaOf = row => String(row[UNIT_KERJA_COLUMN] ?? "").trim();
 
 // Each tab groups the original per-status tables it used to show as its own always-visible
 // card; source/columns index into the 'Write Antrian' row exactly as before the tab UI
@@ -58,7 +62,7 @@ const SECTIONS = [
     ]},
     {card: "Sudah Diajukan", monthFilter: true, tables: [
         {id: "sudah-diajukan", title: "Pengajuan yang Sudah Diajukan", head: headData4, imporSakti: true,
-            source: completedRows, columns: [0, 2, 3, 4, 6, 11, 8, 9, 10, 7],
+            columns: [0, 2, 3, 4, 6, UNIT_KERJA_COLUMN, DRPP_COLUMN, 9, SPM_COLUMN, 7],
             empty: "Tidak ada pengajuan untuk periode ini."},
     ]},
 ];
@@ -75,6 +79,9 @@ function KelolaPengajuan(props) {
     const [data, setData] = useState([]);
     const [isLoading, setIsLoading] = useState(true);
     const [month, setMonth] = useMenuFilter("kelola-pengajuan:month", "");
+    const [unitKerja, setUnitKerja] = useMenuFilter("kelola-pengajuan:unitKerja", "");
+    const [nomor, setNomor] = useMenuFilter("kelola-pengajuan:nomor", "");
+    const nomorQuery = useDeferredValue(nomor.trim().toLowerCase());
     const [monthResult, setMonthResult] = useState(null);
     const [retry, setRetry] = useState(0);
     const [selectedIds, setSelectedIds] = useState(new Set());
@@ -117,25 +124,46 @@ function KelolaPengajuan(props) {
         return () => controller.abort();
     }, [month, retry]);
 
+    const submittedRows = useMemo(() => {
+        if (!month) return completedRows(data);
+        return monthResult?.month === month ? monthResult.rows : [];
+    }, [data, month, monthResult]);
+    const unitOptions = useMemo(() => [...new Set(submittedRows.map(unitKerjaOf).filter(Boolean))]
+        .sort((a, b) => a.localeCompare(b, "id")), [submittedRows]);
+    const filteredSubmittedRows = useMemo(() => {
+        if (!unitKerja && !nomorQuery) return submittedRows;
+        return submittedRows.filter(row =>
+            (!unitKerja || unitKerjaOf(row) === unitKerja) &&
+            (!nomorQuery || String(row[DRPP_COLUMN] ?? "").toLowerCase().includes(nomorQuery) ||
+                String(row[SPM_COLUMN] ?? "").toLowerCase().includes(nomorQuery)),
+        );
+    }, [submittedRows, unitKerja, nomorQuery]);
+
     const sections = useMemo(() => SECTIONS.map(section => {
-        const filtered = section.monthFilter && month;
         const tables = section.tables.map(table => ({
             ...table,
             head: [...table.head, adminPengubahHead],
             columns: [...table.columns, ADMIN_PENGUBAH],
-            rows: filtered
-                ? (monthResult?.month === month ? monthResult.rows : [])
-                : table.source(data) || [],
+            rows: section.monthFilter ? submittedRows : table.source(data) || [],
         }));
         const badgeCount = (type) => tables
             .filter(table => table.badge === type)
             .reduce((sum, table) => sum + table.rows.length, 0);
         return {...section, tables, count: tables.reduce((sum, table) => sum + table.rows.length, 0),
             alertCount: badgeCount("alert"), warnCount: badgeCount("warn")};
-    }), [data, month, monthResult]);
+    }), [data, submittedRows]);
 
     // A remembered tab can be a card name from before the 7-to-4 merge
     const active = sections.find(section => section.card === activeCard) || sections[0];
+    const activeTables = useMemo(() => active.tables.map(table => {
+        const rows = active.monthFilter ? filteredSubmittedRows : table.rows;
+        return {
+            ...table,
+            rows,
+            content: rows.map(row => table.columns.map(index => row[index])),
+            sortTypes: table.columns.map(sortType),
+        };
+    }), [active, filteredSubmittedRows]);
 
     const activeLoading = active.monthFilter && month ? monthLoading : isLoading;
 
@@ -184,9 +212,9 @@ function KelolaPengajuan(props) {
         }
     };
 
-    const monthFilter = (
-        <div className="bar-cari bar-cari-pjk kelola-month-filter">
-            <div className="pjk-filter-fields kelola-month-filter-fields">
+    const submittedFilter = active.monthFilter && (
+        <div className="bar-cari bar-cari-pjk kelola-submitted-filter">
+            <div className="pjk-filter-fields kelola-submitted-filter-fields">
                 <div className="pjk-filter-field">
                     <label htmlFor="kelola-ajuan-bulan">Bulan pengajuan</label>
                     <select id="kelola-ajuan-bulan" className="type-btn" value={month}
@@ -197,9 +225,27 @@ function KelolaPengajuan(props) {
                         ))}
                     </select>
                 </div>
-                {month && (
+                <div className="pjk-filter-field">
+                    <label htmlFor="kelola-ajuan-unit">Unit Kerja</label>
+                    <select id="kelola-ajuan-unit" className="type-btn" value={unitKerja}
+                        onChange={event => setUnitKerja(event.target.value)}>
+                        <option value="">Semua Unit Kerja</option>
+                        {unitKerja && !unitOptions.includes(unitKerja) && <option value={unitKerja}>{unitKerja}</option>}
+                        {unitOptions.map(unit => <option key={unit} value={unit}>{unit}</option>)}
+                    </select>
+                </div>
+                <div className="pjk-filter-field">
+                    <label htmlFor="kelola-ajuan-nomor">Cari Nomor DRPP atau SPM</label>
+                    <input id="kelola-ajuan-nomor" className="type-btn" type="search" value={nomor}
+                        onChange={event => setNomor(event.target.value)} />
+                </div>
+                {(month || unitKerja || nomor) && (
                     <button className="spm-button pjk-filter-reset" type="button"
-                        onClick={() => selectMonth("")}>Reset</button>
+                        onClick={() => {
+                            selectMonth("");
+                            setUnitKerja("");
+                            setNomor("");
+                        }}>Reset</button>
                 )}
             </div>
         </div>
@@ -226,7 +272,8 @@ function KelolaPengajuan(props) {
                             onClick={() => selectTab(section.card)}
                             className={`kelola-tab${isActive ? " kelola-tab-active" : ""}`}>
                             <span className='kelola-tab-label'>{section.card}</span>
-                            <span className='kelola-tab-count'>{(section.monthFilter && month ? monthLoading || monthError : isLoading) ? "-" : section.count}</span>
+                            <span className='kelola-tab-count'>{(section.monthFilter && month ? monthLoading || monthError : isLoading)
+                                ? "-" : section.monthFilter ? filteredSubmittedRows.length : section.count}</span>
                             {!isLoading && section.alertCount > 0 &&
                                 <span className='kelola-tab-count kelola-tab-count-alert'>{section.alertCount}</span>}
                             {!isLoading && section.warnCount > 0 &&
@@ -235,9 +282,10 @@ function KelolaPengajuan(props) {
                     );
                 })}
             </div>
-            {active.tables.map(table => (
+            {activeTables.map(table => (
                 <WideTableCard key={table.id} title={table.title} tableHead={table.head} zoomId={`kelola-pengajuan:${table.id}`}
                     tableKey={active.monthFilter ? month : undefined}
+                    pageResetKey={active.monthFilter ? JSON.stringify([unitKerja, nomorQuery]) : undefined}
                     actions={(table.excel || table.imporSakti) && (
                         <>
                             {table.excel && (
@@ -247,18 +295,20 @@ function KelolaPengajuan(props) {
                             {table.imporSakti && <ImporSakti onSaved={() => setRetry(attempt => attempt + 1)} />}
                         </>
                     )}
-                    toolbar={active.monthFilter ? monthFilter : table.excel && exportError && (
+                    toolbar={active.monthFilter ? submittedFilter : table.excel && exportError && (
                         <p className="kelola-empty" role="alert">{exportError}</p>
                     )}
                     rowSelection={table.excel ? {
                         ids: selectedIds, onChange: selectForExcel, disabled: exporting,
                         allChecked, partlyChecked: checkedIds.length > 0 && !allChecked, onChangeAll: selectAllForExcel,
                     } : undefined}
-                    tableContent={table.rows.map(row => table.columns.map(index => row[index]))}
-                    sortTypes={table.columns.map(sortType)}
+                    tableContent={table.content}
+                    sortTypes={table.sortTypes}
                     fullContent={table.rows} loading={activeLoading}
                     emptyContent={!activeLoading && table.rows.length === 0
-                        ? (active.monthFilter && monthError ? monthLoadError : <p className="kelola-empty">{table.empty}</p>)
+                        ? (active.monthFilter && monthError ? monthLoadError : <p className="kelola-empty">
+                            {active.monthFilter && (unitKerja || nomorQuery) ? "Tidak ada pengajuan yang cocok dengan filter." : table.empty}
+                        </p>)
                         : undefined}
                     changeComponent={props.changeComponent}/>
             ))}

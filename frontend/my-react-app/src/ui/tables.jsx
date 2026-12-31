@@ -200,7 +200,7 @@ export function TableKelola(props) {
 
     useEffect(() => {
         setPage(0);
-    }, [props.filterActive])
+    }, [props.filterActive, props.pageResetKey])
 
 
     // Reset checkboxes and sum when clicking outside the table for aksi-drpp
@@ -798,6 +798,7 @@ export function TableKelola(props) {
 }
 
 TableKelola.propTypes = {
+    pageResetKey: PropTypes.string,
     type: PropTypes.string,
     zoomId: PropTypes.string,
     tandaMak: PropTypes.object,

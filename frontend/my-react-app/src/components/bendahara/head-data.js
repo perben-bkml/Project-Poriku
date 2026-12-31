@@ -92,13 +92,8 @@ export const subjenisPengajuan = {
 export const formatJenisPengajuan = (jenis, subjenis) => [jenis, subjenis]
     .map(value => String(value ?? "").trim()).filter(Boolean).join(" - ");
 
-// GUP/PTUP keep the full table and the Request Tanggal input. Everything else is a
-// verifikasi flow with a one row table cropped from the full one, except jenisBanyakBaris, which
-// keep that narrow shape but let the user add rows. Nothing is tableless any more; rows
-// created before that changed simply have no block on the sheet.
+// GUP/PTUP use the full table and Request Tanggal. Verifikasi uses ringkasColumns.
 const jenisTabelPenuh = ["gup", "ptup"];
-const jenisTanpaTabel = [];
-const jenisBanyakBaris = ["gup-kkp", "ls-banyak-penerima", "ls-pegawai", "ls-platform"];
 
 // Jenis the verifikator may push on to SPM. Twin of majuSpm in JENIS_PENGAJUAN.
 const jenisMajuSpm = new Set(["gup-kkp", "ls-banyak-penerima", "ls-bendahara", "ls-kontraktual", "ls-pegawai", "ls-platform"]);
@@ -676,5 +671,5 @@ const layananGajiFormFields = [
 ];
 
 
-export { columns, columns2, jenisPengajuan, jenisTabelPenuh, jenisTanpaTabel, jenisBanyakBaris, jenisMajuSpm, ringkasColumns, ringkasLabels, jenisValueFromLabel, pjkHeadData, pjkHeadDataMulai, pjkInfoHeadData, pjkStatusOptions, pjkKelengkapanOptions, formatNomorSpp, headData1, headData2, headData3, headData4, headDataPjk, infoHeadData, drppHeadData, placeholderTable, spmKey, buktiSetorLabel, pajakStatus, monthNames, statusPegawaiOptions, dokumenGajiHeadData, suratMasukHeadData, mediaKirimOptions, rowsPerPageOptions, pembayaranBpHeadData, formatRupiah, formatTanggalPanjang, sisaGupBands, hariKerja, sisaGupHeadData, cariSorotKolom, sorotPotongan, formatRibuan, jenisPajakOptions, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, statusSudahVerifikasi, statusSudahMaju, OK_CATATAN, STATUS_DIPERBAIKI, sbmKolomTiket, sbmKolomHotel, sbmContohTiket, sbmContohHotel, sbmKelasPesawat, sbmGolonganHotel, sbmTiketHeadData, sbmHotelHeadData, sbmKolomUangHarian, sbmKolomTransportasi, sbmContohUangHarian, sbmContohTransportasi, sbmJenisUangHarian, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmUnggahKeterangan, kalkulatorKeterangan, kkpTransaksiVia, kkpStatusBelum, kkpStatusSudah, kkpTransaksiHeadData, kkpWarnaUnit, layananGajiStatus, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal, layananGajiDetailFields, layananGajiFormFields };
+export { columns, columns2, jenisPengajuan, jenisTabelPenuh, jenisMajuSpm, ringkasColumns, ringkasLabels, jenisValueFromLabel, pjkHeadData, pjkHeadDataMulai, pjkInfoHeadData, pjkStatusOptions, pjkKelengkapanOptions, formatNomorSpp, headData1, headData2, headData3, headData4, headDataPjk, infoHeadData, drppHeadData, placeholderTable, spmKey, buktiSetorLabel, pajakStatus, monthNames, statusPegawaiOptions, dokumenGajiHeadData, suratMasukHeadData, mediaKirimOptions, rowsPerPageOptions, pembayaranBpHeadData, formatRupiah, formatTanggalPanjang, sisaGupBands, hariKerja, sisaGupHeadData, cariSorotKolom, sorotPotongan, formatRibuan, jenisPajakOptions, daftarStatusStyle, isStatusLabel, HEAD_CELL, BODY_CELL, kolomGaya, dash, statusSudahVerifikasi, statusSudahMaju, OK_CATATAN, STATUS_DIPERBAIKI, sbmKolomTiket, sbmKolomHotel, sbmContohTiket, sbmContohHotel, sbmKelasPesawat, sbmGolonganHotel, sbmTiketHeadData, sbmHotelHeadData, sbmKolomUangHarian, sbmKolomTransportasi, sbmContohUangHarian, sbmContohTransportasi, sbmJenisUangHarian, sbmUangHarianHeadData, sbmTransportasiHeadData, sbmUnggahKeterangan, kalkulatorKeterangan, kkpTransaksiVia, kkpStatusBelum, kkpStatusSudah, kkpTransaksiHeadData, kkpWarnaUnit, layananGajiStatus, layananGajiStatusStyle, layananGajiEmailStyle, layananGajiEmailGagal, layananGajiDetailFields, layananGajiFormFields };
 

@@ -4,7 +4,7 @@ import apiClient from "../../lib/apiClient";
 
 // Import Components
 import Popup, { PopupAlert } from "../../ui/Popup.jsx";
-import { columns, jenisPengajuan, subjenisPengajuan, jenisTabelPenuh, jenisTanpaTabel, jenisBanyakBaris, ringkasColumns, ringkasLabels, jenisValueFromLabel, daftarStatusStyle, DRPP_ROW_MARKS } from "./head-data.js";
+import { columns, jenisPengajuan, subjenisPengajuan, jenisTabelPenuh, ringkasColumns, ringkasLabels, jenisValueFromLabel, daftarStatusStyle, DRPP_ROW_MARKS } from "./head-data.js";
 
 import LoadingAnimate, { LoadingScreen } from "../../ui/loading.jsx";
 import { SubmitButton, UploadButton } from "../../ui/buttons.jsx";
@@ -36,13 +36,14 @@ const initialRow = [1, ...emptyCell];
 
 function BuatPengajuan(props) {
     const componentType = props.type;
+    const isBuat = componentType === "buat";
 
     //Use Context
     const { user } = useContext(AuthContext);
 
     //State
-    const [rowNum, setRowNum] = useState(1);
     const [tableData, setTableData] = useState([initialRow]);
+    const [tabelAda, setTabelAda] = useState(isBuat);
     const [drppRowMarks, setDrppRowMarks] = useState([]);
     const [mouseSelectRange, setMouseSelectRange] = useState({start: null, end:null});
     const [isSelecting, setIsSelecting] = useState(false);
@@ -83,7 +84,7 @@ function BuatPengajuan(props) {
     const [isPopup, setIsPopup] = useState(false);
     const [isKetentuan, setIsKetentuan] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
-    const [isLoading2, setIsLoading2] = useState(false);
+    const [isLoading2, setIsLoading2] = useState(!isBuat);
 
     // Pagination state
     const [page, setPage] = useState(0);
@@ -104,14 +105,7 @@ function BuatPengajuan(props) {
     // Jenis Pengajuan drives the whole form shape in every mode. Anything other than
     // GUP/PTUP is a verifikasi flow, whether it is being created or reopened from the
     // daftar, so the table shape follows the jenis rather than the mode.
-    const isBuat = componentType === "buat";
     const isTabelPenuh = jenisTabelPenuh.includes(ajuan);
-    const isTanpaTabel = jenisTanpaTabel.includes(ajuan);
-    const isBanyakBaris = jenisBanyakBaris.includes(ajuan);
-    const bisaAturBaris = isTabelPenuh || isBanyakBaris;
-    // Rows submitted before these jenis had a table have no block on the sheet. Editing one
-    // must leave it that way rather than send a table the backend has nowhere to put.
-    const [tabelAda, setTabelAda] = useState(true);
     const nomorSppRequired = !isTabelPenuh && componentType !== "lihat" && !isPjkCorrection;
     const canUploadPjk = true;
     const showUploadGroup = componentType !== "lihat" && !isPjkCorrection && (isTabelPenuh || canUploadPjk);
@@ -140,16 +134,10 @@ function BuatPengajuan(props) {
     const subjenisOptions = subjenisPengajuan[ajuan] || [];
     const subjenisRequired = subjenisOptions.length > 0 && componentType !== "lihat" && !isPjkCorrection;
 
-    // Verifikasi has no Request Tanggal; only jenis outside jenisBanyakBaris use a single row.
-    // Only applies while composing - a reopened row already arrives in its own shape.
+    // Verifikasi has no Request Tanggal.
     useEffect(() => {
-        if (!isBuat || isTabelPenuh) return;
-        setTanggalAjuan("");
-        if (isBanyakBaris) return;
-        setRowNum(1);
-        setTableData(prevData => [[1, ...(prevData[0] || initialRow).slice(1)]]);
-        setPage(0);
-    }, [isBuat, isTabelPenuh, isBanyakBaris]);
+        if (isBuat && !isTabelPenuh) setTanggalAjuan("");
+    }, [isBuat, isTabelPenuh]);
 
     //Auto size textarea tag height after fetching data
     const textAreaRefs = useRef([]); // Stores references to each textarea
@@ -195,7 +183,7 @@ function BuatPengajuan(props) {
                     });
                 setTableData(rows);
                 setDrppRowMarks(response.data.drppRowMarks || []);
-                setRowNum(rows.length);
+                setPage(0);
                 setKeywordRowPos(response.data.keywordRowPos)
                 setKeywordEndRow(response.data.keywordEndRow)
                 setTimeout(() => {
@@ -216,12 +204,12 @@ function BuatPengajuan(props) {
         setSubjenisError("");
         setTanggalGupError("");
 
-        if (componentType !== "buat" && !isTanpaTabel) {
+        if (componentType !== "buat") {
             const controller = new AbortController();
             fetchAntrianTable(controller.signal);
             return () => controller.abort();
         }
-    }, [componentType, isTanpaTabel, props.passedData]);
+    }, [componentType, props.passedData]);
 
 
     // Resize on change so the number spinner and table stay in sync without waiting for blur.
@@ -232,7 +220,6 @@ function BuatPengajuan(props) {
         const count = value === "" || !Number.isFinite(requested)
             ? Math.max(1, tableData.length)
             : Math.max(1, Math.trunc(requested));
-        setRowNum(count);
         setTableData(previous => {
             if (count > previous.length) {
                 const newRows = Array.from({ length: count - previous.length }, (_, index) =>
@@ -860,7 +847,7 @@ function BuatPengajuan(props) {
         // Converting column info into data, then insert in existing tableData.
         // activeColumns is every column on the full table, so this crops nothing there.
         const tableHead = activeColumns.map(colIndex => (!isTabelPenuh && ringkasLabels[colIndex]) || columns[colIndex].label)
-        const sendTable = isTanpaTabel ? [] : [tableHead, ...tableData.map(row => activeColumns.map(colIndex => row[colIndex] ?? ""))]
+        const sendTable = [tableHead, ...tableData.map(row => activeColumns.map(colIndex => row[colIndex] ?? ""))]
 
         //Append other data (inputArray, sendTable, user name) into formData
         formData.append('textdata', JSON.stringify(inputArray));
@@ -940,6 +927,7 @@ function BuatPengajuan(props) {
     //Handle form submits when editing
     async function handleSubmitEdit(event){
         event.preventDefault();
+        if (isLoading2 && !isPjkCorrection) return;
         setIsPopup(false);
         setTanggalGupError("");
         if (!validateSubjenis()) return;
@@ -1001,7 +989,7 @@ function BuatPengajuan(props) {
         // Converting column info into data, then insert in existing tableData. Cropped to
         // the flow's own columns the same way a new pengajuan is.
         const tableHead = activeColumns.map(colIndex => (!isTabelPenuh && ringkasLabels[colIndex]) || columns[colIndex].label)
-        const sendTable = (isTanpaTabel || !tabelAda) ? [] : [tableHead, ...tableData.map(row => activeColumns.map(colIndex => row[colIndex] ?? ""))]
+        const sendTable = tabelAda ? [tableHead, ...tableData.map(row => activeColumns.map(colIndex => row[colIndex] ?? ""))] : [];
         const antriPosition = parseInt(props.passedData[5]);
 
 
@@ -1104,7 +1092,7 @@ function BuatPengajuan(props) {
         return (
             <ZoomTableContainer zoomId={`pengajuan:tabel-${componentType}`} className="table-container"
                 sx={{maxHeight: 950, border:"2px solid var(--theme-border, rgb(236, 236, 236))"}}
-                pagination={bisaAturBaris && <TablePager
+                pagination={<TablePager
                     rowsPerPageOptions={[10, 25, 50, 100]}
                     count={tableData.length}
                     rowsPerPage={rowsPerPage}
@@ -1204,7 +1192,6 @@ function BuatPengajuan(props) {
         setTargetReference,
         numberFormats,
         activeColumns,
-        bisaAturBaris,
         isTabelPenuh,
         drppRowMarks,
         showMasalahPajak
@@ -1318,16 +1305,16 @@ function BuatPengajuan(props) {
                     <div className="pengajuan-form-tabledata">
                         <fieldset className="pengajuan-fields pengajuan-form-tableinfo" disabled={isPjkCorrection}>
                             <p>Input Data Pengajuan</p>
-                            {bisaAturBaris && <>
-                            <label>Tentukan Jumlah Row Tabel:</label>
-                            <input type="number" value={rowNum}
-                                onChange={handleRowChange}
-                                readOnly={componentType === "lihat"} min="1" step="1"
-                                disabled={lockRow}
-                            />
-                            <div className="table-lock" onClick={() => !isPjkCorrection && setLockRow(!lockRow)}>
-                                {lockRow === false ? <LockOpenIcon fontSize={"medium"} /> : <LockIcon fontSize={"medium"} />}
-                            </div>
+                            {tabelAda && !isLoading2 && !isPjkCorrection && <>
+                                <label htmlFor="aju-row-count">Jumlah Baris Tabel:</label>
+                                <input id="aju-row-count" type="number" value={tableData.length}
+                                    onChange={handleRowChange}
+                                    readOnly={componentType === "lihat"} min="1" step="1"
+                                    disabled={lockRow}
+                                />
+                                {componentType !== "lihat" && <div className="table-lock" onClick={() => setLockRow(!lockRow)}>
+                                    {lockRow === false ? <LockOpenIcon fontSize={"medium"} /> : <LockIcon fontSize={"medium"} />}
+                                </div>}
                             </>}
                             {componentType !== "buat" && (bupotLink || pjkLink) ?
                                 <div className={"pengajuan-form-tableinfo-message"}>
@@ -1360,7 +1347,7 @@ function BuatPengajuan(props) {
                             </div>
                         }
                         <fieldset className="pengajuan-fields" disabled={isPjkCorrection}>
-                            {isTanpaTabel ? null : (isLoading2 ? <LoadingAnimate /> : TableComponent)}
+                            {isLoading2 ? <LoadingAnimate /> : tabelAda && TableComponent}
                         </fieldset>
                     </div>
                     {correctionLink && <p className="pengajuan-correction-link">
@@ -1376,7 +1363,8 @@ function BuatPengajuan(props) {
                             onClick={props.invisible?.(props.fallbackTo, props.passedData)}/>
                         {canRepairPajak && <SubmitButton value={savingPajakRepair ? "Menyimpan…" : "Sudah Diperbaiki"}
                             disabled={savingPajakRepair} onClick={handlePajakRepair} />}
-                        <SubmitButton value="Simpan Perubahan" name="submit-all" onClick={handlePopup} hidden={componentType === "lihat"}/>
+                        <SubmitButton value="Simpan Perubahan" name="submit-all" onClick={handlePopup}
+                            disabled={isLoading2 && !isPjkCorrection} hidden={componentType === "lihat"}/>
                     </div>    
                         }
                     {pajakRepairError && <PopupAlert isAlert severity="error" message={pajakRepairError} />}

@@ -15,6 +15,7 @@ function AksiPengajuan(props) {
     const [isTableLoading, setIsTableLoading] = useState(false)
     const [isPopup, setIsPopup] = useState(false)
     const [tableData, setTableData] = useState([])
+    const [bupotDialog, setBupotDialog] = useState(null);
     const [tandaMak, setTandaMak] = useState(null)
     const [antriData, setAntriData] = useState({
         no_antri: "",
@@ -455,10 +456,16 @@ function AksiPengajuan(props) {
                     <input id="buat-drpp" className="type-btn" type="checkbox" name="buat_drpp" checked={drppProcess === true} defaultValue={antriData.tgl_setuju} onChange={() => !drppProcess ? setDrppProcess(true) : setDrppProcess(false)}/>
                 </div>
 
-                <div className="lampiran-aksi-pengajuan">
-                    <p>Lampiran: <span className={"padd-span-bend"}/>{ antriData.lampiran !== "" ?
+                <div className="lampiran-aksi-pengajuan lampiran-cek-bupot">
+                    <p>Lampiran: <span className={"padd-span-bend"}/>{antriData.lampiran ?
                         <a href={antriData.lampiran} target={"_blank"} rel="noopener noreferrer">Klik disini</a>: <a>-</a> }
                     </p>
+                    {antriData.lampiran && (
+                        <button className="spm-button kelola-excel-button" type="button"
+                            onClick={() => setBupotDialog({ id: props.fulldata[0], source: "lampiran" })}>
+                            Cek Bupot dari Lampiran
+                        </button>
+                    )}
                 </div>
                 { drppProcess &&
                 <div className="aksi-content-docs">
@@ -541,13 +548,20 @@ function AksiPengajuan(props) {
             <div className="bg-card aksi-content">
                 <div className="aksi-content-heading aksi-content-heading-bupot">
                     <h2 className="aksi-content-title">Tabel Ajuan</h2>
-                    <CekBuktiPotongPajak rows={tableData} disabled={isTableLoading || !tableData.length} />
+                    <button className="spm-button kelola-excel-button" type="button" disabled={isTableLoading || !tableData.length}
+                        onClick={() => setBupotDialog({ id: props.fulldata[0], source: "tabel" })}>
+                        Cek Bukti Potong Pajak
+                    </button>
                 </div>
                 {isTableLoading ? <LoadingAnimate /> : 
                 <TableKelola type="aksi" header={columns} content={tableData} fullContent={tableData} zoomId="aksi-pengajuan:tabel-ajuan"
                              tandaMak={tandaMak} />
                 }
             </div>
+            {bupotDialog && bupotDialog.id === props.fulldata[0] && (
+                <CekBuktiPotongPajak key={bupotDialog.id} rows={tableData} source={bupotDialog.source}
+                    onClose={() => setBupotDialog(null)} />
+            )}
             {isPopup && bpPreview?.additions?.length ? <div className="popup-wrapper"><div className="popup aksi-bp-popup">
                 <div className="popup-text"><div className="aksi-bp-confirm">
                     <span className="aksi-bp-confirm-title">Nomor SPM sudah ada di Pembayaran BP</span>

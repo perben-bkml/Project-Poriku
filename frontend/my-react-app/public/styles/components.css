@@ -2537,7 +2537,8 @@ input[type="number"]::-webkit-inner-spin-button {
     background-color: var(--theme-fill-d6f5e1, #D6F5E1);
 }
 
-.cek-bupot-mismatch .table-cell:nth-child(3) {
+.cek-bupot-mismatch:not(.cek-bupot-lampiran-result) .table-cell:nth-child(3),
+.cek-bupot-lampiran-result.cek-bupot-mismatch .table-cell:last-child {
     color: var(--theme-ink-bd1404, #BD1404);
     line-height: 1.5;
     white-space: pre-line;
@@ -2663,6 +2664,17 @@ input[type="number"]::-webkit-inner-spin-button {
     font-size: 1.2rem;
     font-weight: 500;
     margin-bottom: 30px;
+}
+
+.lampiran-cek-bupot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+}
+
+.lampiran-cek-bupot p {
+    margin: 0;
 }
 
 .pjk-attachment-row {

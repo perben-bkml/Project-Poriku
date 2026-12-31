@@ -134,21 +134,32 @@ export function createLayananGajiReplies({sql, getGmail, loadRecords}) {
     function ensureStorage() {
         storage ??= sql.begin(async db => {
             await db`SELECT pg_advisory_xact_lock(${LOCK}, 0)`;
-            await db`CREATE TABLE IF NOT EXISTS layanan_gaji_reply_sync (
-                id integer PRIMARY KEY,
-                checked_through timestamptz,
-                automatic_day date
-            )`;
-            await db`CREATE TABLE IF NOT EXISTS layanan_gaji_replies (
-                request_key text PRIMARY KEY,
-                spreadsheet_id text NOT NULL,
-                message_id text NOT NULL,
-                thread_id text NOT NULL,
-                received_at timestamptz NOT NULL,
-                preview text NOT NULL
-            )`;
-            await db`CREATE INDEX IF NOT EXISTS layanan_gaji_replies_spreadsheet_idx
-                ON layanan_gaji_replies (spreadsheet_id)`;
+            // Look in the schema where an unqualified CREATE would put the objects.
+            const [existing] = await db`
+                SELECT to_regclass(format('%I.layanan_gaji_reply_sync', current_schema())) IS NOT NULL AS sync_exists,
+                    to_regclass(format('%I.layanan_gaji_replies', current_schema())) IS NOT NULL AS replies_exist,
+                    to_regclass(format('%I.layanan_gaji_replies_spreadsheet_idx', current_schema())) IS NOT NULL AS index_exists`;
+            if (!existing.sync_exists) {
+                await db`CREATE TABLE IF NOT EXISTS layanan_gaji_reply_sync (
+                    id integer PRIMARY KEY,
+                    checked_through timestamptz,
+                    automatic_day date
+                )`;
+            }
+            if (!existing.replies_exist) {
+                await db`CREATE TABLE IF NOT EXISTS layanan_gaji_replies (
+                    request_key text PRIMARY KEY,
+                    spreadsheet_id text NOT NULL,
+                    message_id text NOT NULL,
+                    thread_id text NOT NULL,
+                    received_at timestamptz NOT NULL,
+                    preview text NOT NULL
+                )`;
+            }
+            if (!existing.index_exists) {
+                await db`CREATE INDEX IF NOT EXISTS layanan_gaji_replies_spreadsheet_idx
+                    ON layanan_gaji_replies (spreadsheet_id)`;
+            }
         }).catch(error => {
             storage = undefined;
             throw error;

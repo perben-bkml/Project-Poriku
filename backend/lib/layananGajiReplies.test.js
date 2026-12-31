@@ -116,7 +116,8 @@ test("reply scans persist results and deduplicate daily runs across backend inst
     const admin = postgres(database);
     const schema = `gaji_replies_${randomUUID().replaceAll("-", "")}`;
     await admin`CREATE SCHEMA ${admin(schema)}`;
-    const sql = postgres({...database, max: 3, connection: {search_path: schema}});
+    const notices = [];
+    const sql = postgres({...database, max: 3, connection: {search_path: schema}, onnotice: notice => notices.push(notice)});
     const queries = [];
     let previewRequests = 0;
     let fail = false;
@@ -156,6 +157,7 @@ test("reply scans persist results and deduplicate daily runs across backend inst
         assert.deepEqual(await second.read(spreadsheetId, [record]), [{
             ...record, balasanEmail: {threadId: "thread", receivedAt: new Date(receivedAt), preview: "Terima kasih."},
         }]);
+        assert.deepEqual(notices.filter(notice => notice.code === "42P07"), []);
         const [stored] = await sql`SELECT preview FROM layanan_gaji_replies`;
         assert.equal(stored.preview, "Terima kasih.");
         await sql`UPDATE layanan_gaji_replies
